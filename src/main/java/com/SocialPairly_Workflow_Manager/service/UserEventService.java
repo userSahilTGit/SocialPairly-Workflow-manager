@@ -291,8 +291,8 @@ public class UserEventService {
             throw new BadRequestException("Invitation has already been responded to");
         }
 
-        int tokenCost = event.getTokenCost() != null ? event.getTokenCost() : 0;
-        if (accept && tokenCost > 0) {
+        // OPEN events use book-slot (token deduct). SELECTED admin invites still accept via RSVP.
+        if (accept && event.getEnrollmentType() == EnrollmentType.OPEN) {
             throw new BadRequestException("This event requires booking a slot with tokens. Use book-slot instead.");
         }
 
