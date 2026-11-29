@@ -535,7 +535,14 @@ public class UserEventService {
         }
     }
 
+    /**
+     * OPEN unlock events wait for the countdown before profile browse/reactions.
+     * SELECTED (admin-assigned) invites unlock browse immediately after RSVP accept.
+     */
     private void ensureMatchingOpen(EventDetail event) {
+        if (event.getEnrollmentType() != EnrollmentType.OPEN) {
+            return;
+        }
         LocalDateTime opensAt = matchingOpensAt(event);
         if (LocalDateTime.now().isBefore(opensAt)) {
             throw new BadRequestException("Matching opens when the event countdown finishes");

@@ -1,8 +1,10 @@
 package com.SocialPairly_Workflow_Manager.service;
 
+import com.SocialPairly_Workflow_Manager.dto.EventBookSlotResponseDto;
 import com.SocialPairly_Workflow_Manager.dto.EventParticipantProfileDto;
 import com.SocialPairly_Workflow_Manager.dto.EventReactionResponseDto;
 import com.SocialPairly_Workflow_Manager.dto.MediaUploadResponseDto;
+import com.SocialPairly_Workflow_Manager.dto.UserEventHomeStateDto;
 import com.SocialPairly_Workflow_Manager.dto.UserEventInvitationDto;
 import com.SocialPairly_Workflow_Manager.dto.UserEventTileDto;
 import com.SocialPairly_Workflow_Manager.dto.UserEventWorkspaceDto;
@@ -194,6 +196,232 @@ class UserEventServiceTest {
         List<EventParticipantProfileDto> profiles = userEventService.listParticipantProfiles(10L, currentUser);
         assertEquals(1, profiles.size());
         assertEquals("Preferred", profiles.get(0).displayName());
+    }
+
+    @Test
+    void listParticipantProfilesAllowsSelectedBeforeCountdown() {
+        event.setEnrollmentType(EnrollmentType.SELECTED);
+        event.setMatchingOpensAt(LocalDateTime.now().plusDays(2));
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L))
+                .thenReturn(Optional.of(selfParticipant));
+        when(eventParticipantRepository.findByEventIdWithUser(10L))
+                .thenReturn(List.of(selfParticipant, otherParticipant));
+        when(eventReactionRepository.findByEventIdAndFromUserId(10L, 1L)).thenReturn(List.of());
+        stubProfileLookups(otherUser);
+
+        List<EventParticipantProfileDto> profiles = userEventService.listParticipantProfiles(10L, currentUser);
+        assertEquals(1, profiles.size());
+    }
+
+    @Test
+    void listParticipantProfilesBlocksOpenBeforeCountdown() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setMatchingOpensAt(LocalDateTime.now().plusDays(2));
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L))
+                .thenReturn(Optional.of(selfParticipant));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> userEventService.listParticipantProfiles(10L, currentUser));
+        assertTrue(ex.getMessage().contains("Matching opens"));
+    }
+
+    @Test
+    void listParticipantProfilesAllowsOpenAfterCountdown() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setMatchingOpensAt(LocalDateTime.now().minusMinutes(1));
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L))
+                .thenReturn(Optional.of(selfParticipant));
+        when(eventParticipantRepository.findByEventIdWithUser(10L))
+                .thenReturn(List.of(selfParticipant, otherParticipant));
+        when(eventReactionRepository.findByEventIdAndFromUserId(10L, 1L)).thenReturn(List.of());
+        stubProfileLookups(otherUser);
+
+        assertEquals(1, userEventService.listParticipantProfiles(10L, currentUser).size());
+    }
+
+    @Test
+    void respondToInvitationRejectsAcceptForOpenEnrollment() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        selfParticipant.setRsvpStatus(RsvpStatus.pending);
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L))
+                .thenReturn(Optional.of(selfParticipant));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> userEventService.respondToInvitation(10L, currentUser, true));
+        assertTrue(ex.getMessage().toLowerCase().contains("book"));
+    }
+
+    @Test
+    void getHomeStateFeaturesPendingOpenEnrollmentOnly() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setTokenCost(5);
+        selfParticipant.setRsvpStatus(RsvpStatus.pending);
+
+        EventDetail selectedEvent = buildEvent();
+        selectedEvent.setId(11L);
+        selectedEvent.setEnrollmentType(EnrollmentType.SELECTED);
+        EventParticipant selectedParticipant = buildParticipant(currentUser, RsvpStatus.accepted);
+        selectedParticipant.setEvent(selectedEvent);
+
+        stubCompleteProfileForBooking();
+        when(userTokenService.getBalance(currentUser)).thenReturn(10);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L))
+                .thenReturn(List.of(selectedParticipant, selfParticipant));
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+        when(eventParticipantRepository.countByEventIdAndRsvpStatus(10L, RsvpStatus.accepted)).thenReturn(0L);
+
+        UserEventHomeStateDto state = userEventService.getHomeState(currentUser);
+
+        assertEquals("UNLOCK", state.phase());
+        assertNotNull(state.featuredEvent());
+        assertEquals(10L, state.featuredEvent().eventId());
+        assertTrue(state.unlockSteps().canBookSlot());
+        assertNull(state.vipPass());
+        verify(eventService).enrollUserIntoMatchingOpenEvents(currentUser);
+    }
+
+    @Test
+    void getHomeStateIgnoresSelectedInvitesWhenNoOpenEnrollment() {
+        EventDetail selectedEvent = buildEvent();
+        selectedEvent.setEnrollmentType(EnrollmentType.SELECTED);
+        EventParticipant selectedPending = buildParticipant(currentUser, RsvpStatus.pending);
+        selectedPending.setEvent(selectedEvent);
+
+        EventDetail openOpp = buildEvent();
+        openOpp.setId(22L);
+        openOpp.setEnrollmentType(EnrollmentType.OPEN);
+        openOpp.setTitle("Open Opportunity");
+        openOpp.setTokenCost(0);
+        openOpp.setEventDate(LocalDate.now().plusDays(14));
+        openOpp.setMatchingOpensAt(LocalDateTime.now().plusDays(14));
+
+        when(userTokenService.getBalance(currentUser)).thenReturn(0);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L)).thenReturn(List.of(selectedPending));
+        when(eventDetailRepository.findByStatusOrderByEventDateDescEventTimeDesc(EventStatus.published))
+                .thenReturn(List.of(selectedEvent, openOpp));
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+        when(eventParticipantRepository.countByEventIdAndRsvpStatus(22L, RsvpStatus.accepted)).thenReturn(0L);
+
+        UserEventHomeStateDto state = userEventService.getHomeState(currentUser);
+
+        assertEquals("UNLOCK", state.phase());
+        assertEquals(22L, state.featuredEvent().eventId());
+        assertEquals(RsvpStatus.pending.name(), state.featuredEvent().rsvpStatus());
+        assertFalse(state.unlockSteps().canBookSlot());
+    }
+
+    @Test
+    void getHomeStateAcceptedOpenBeforeCountdownIsCountdownPhase() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setMatchingOpensAt(LocalDateTime.now().plusHours(2));
+        selfParticipant.setRsvpStatus(RsvpStatus.accepted);
+        selfParticipant.setEntryCode("VIP-1");
+        selfParticipant.setBookingTokensSpent(5);
+
+        when(userTokenService.getBalance(currentUser)).thenReturn(20);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L)).thenReturn(List.of(selfParticipant));
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+        when(eventParticipantRepository.countByEventIdAndRsvpStatus(10L, RsvpStatus.accepted)).thenReturn(1L);
+
+        UserEventHomeStateDto state = userEventService.getHomeState(currentUser);
+
+        assertEquals("COUNTDOWN", state.phase());
+        assertNotNull(state.vipPass());
+        assertEquals("VIP-1", state.vipPass().passCode());
+        assertFalse(state.unlockSteps().canBookSlot());
+    }
+
+    @Test
+    void getHomeStateAcceptedOpenAfterCountdownIsLiveAndDismisses() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setMatchingOpensAt(LocalDateTime.now().minusMinutes(5));
+        selfParticipant.setRsvpStatus(RsvpStatus.checked_in);
+        selfParticipant.setEntryCode("LIVE-1");
+
+        UserEventNotification invite = new UserEventNotification();
+        invite.setId(3L);
+        invite.setUserId(99L);
+        invite.setEventId(10L);
+        invite.setDismissed(false);
+
+        when(userTokenService.getBalance(currentUser)).thenReturn(20);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L)).thenReturn(List.of(selfParticipant));
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+        when(eventParticipantRepository.findByEventIdWithUser(10L)).thenReturn(List.of(selfParticipant));
+        when(userEventNotificationRepository.findByEventIdAndDismissedFalse(10L)).thenReturn(List.of(invite));
+        when(eventParticipantRepository.countByEventIdAndRsvpStatus(10L, RsvpStatus.accepted)).thenReturn(1L);
+
+        UserEventHomeStateDto state = userEventService.getHomeState(currentUser);
+
+        assertEquals("LIVE", state.phase());
+        assertNotNull(state.vipPass());
+        verify(userEventNotificationRepository).dismissForUsers(10L, List.of(99L));
+    }
+
+    @Test
+    void getHomeStateReturnsNoneWhenNoOpenEvents() {
+        when(userTokenService.getBalance(currentUser)).thenReturn(0);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L)).thenReturn(List.of());
+        when(eventDetailRepository.findByStatusOrderByEventDateDescEventTimeDesc(EventStatus.published))
+                .thenReturn(List.of());
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+
+        UserEventHomeStateDto state = userEventService.getHomeState(currentUser);
+        assertEquals("NONE", state.phase());
+        assertNull(state.featuredEvent());
+    }
+
+    @Test
+    void getHomeStateSwallowsEnrollmentFailures() {
+        doThrow(new RuntimeException("enroll boom")).when(eventService).enrollUserIntoMatchingOpenEvents(currentUser);
+        when(userTokenService.getBalance(currentUser)).thenReturn(0);
+        when(eventParticipantRepository.findPublishedEventsForUser(1L)).thenReturn(List.of());
+        when(eventDetailRepository.findByStatusOrderByEventDateDescEventTimeDesc(EventStatus.published))
+                .thenReturn(List.of());
+        when(userEventNotificationRepository.findByUserIdAndDismissedFalseOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of());
+
+        assertDoesNotThrow(() -> userEventService.getHomeState(currentUser));
+    }
+
+    @Test
+    void bookSlotCreatesOpenSelfEnrollmentAndAccepts() {
+        event.setEnrollmentType(EnrollmentType.OPEN);
+        event.setTokenCost(0);
+        stubCompleteProfileForBooking();
+
+        when(eventDetailRepository.findById(10L)).thenReturn(Optional.of(event));
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L)).thenReturn(Optional.empty());
+        when(eventParticipantRepository.save(any(EventParticipant.class))).thenAnswer(inv -> {
+            EventParticipant p = inv.getArgument(0);
+            if (p.getRsvpStatus() == RsvpStatus.pending) {
+                return p;
+            }
+            return p;
+        });
+        when(eventParticipantRepository.existsByEntryCode(anyString())).thenReturn(false);
+        when(userTokenService.getBalance(currentUser)).thenReturn(0);
+        when(userEventNotificationRepository.findByUserIdAndEventIdAndKind(1L, 10L, "EVENT_INVITE"))
+                .thenReturn(Optional.empty());
+
+        EventBookSlotResponseDto response = userEventService.bookSlot(10L, currentUser);
+        assertEquals(RsvpStatus.accepted.name(), response.rsvpStatus());
+        assertNotNull(response.entryCode());
+        verify(emailService).sendInvitationAcceptedEmail(eq(currentUser), eq(event), anyString());
+    }
+
+    @Test
+    void bookSlotRejectsSelectedWhenNotAssigned() {
+        event.setEnrollmentType(EnrollmentType.SELECTED);
+        when(eventDetailRepository.findById(10L)).thenReturn(Optional.of(event));
+        when(eventParticipantRepository.findByEventIdAndUserIdWithDetails(10L, 1L)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> userEventService.bookSlot(10L, currentUser));
     }
 
     @Test
@@ -619,6 +847,17 @@ class UserEventServiceTest {
         when(userLifeProfileRepository.findByUserId(user.getId())).thenReturn(Optional.empty());
         when(userPersonalityProfileRepository.findByUserId(user.getId())).thenReturn(Optional.empty());
         when(userIdentityBackgroundRepository.findByUserId(user.getId())).thenReturn(Optional.empty());
+    }
+
+    private void stubCompleteProfileForBooking() {
+        UserProfile profile = new UserProfile();
+        profile.setIdentityPage1CompletedAt(LocalDateTime.now());
+        profile.setGender("Female");
+        currentUser.setProfile(profile);
+        currentUser.setPhoneVerified(true);
+        currentUser.setEmailVerified(true);
+        when(userPersonalityProfileRepository.findByUserId(1L))
+                .thenReturn(Optional.of(new UserPersonalityProfile()));
     }
 
     private EventDetail buildEvent() {
