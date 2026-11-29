@@ -58,6 +58,28 @@ class IdentityOnboardingControllerTest {
         ResponseEntity<IdentityBackgroundResponse> response = controller.saveIdentity(request);
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertSame(body, response.getBody());
+        assertEquals("saveIdentity:CONTINUE", response.getHeaders().getFirst("X-Identity-Op"));
+    }
+
+    @Test
+    void saveIdentityUsesDefaultOpWhenActionNull() {
+        IdentityBackgroundRequest request = mock(IdentityBackgroundRequest.class);
+        when(request.action()).thenReturn(null);
+        IdentityBackgroundResponse body = mock(IdentityBackgroundResponse.class);
+        when(identityOnboardingService.saveIdentity(user, request)).thenReturn(body);
+        ResponseEntity<IdentityBackgroundResponse> response = controller.saveIdentity(request);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("saveIdentity", response.getHeaders().getFirst("X-Identity-Op"));
+    }
+
+    @Test
+    void saveIdentityTrimsActionInPerfOp() {
+        IdentityBackgroundRequest request = mock(IdentityBackgroundRequest.class);
+        when(request.action()).thenReturn("  SAVE  ");
+        IdentityBackgroundResponse body = mock(IdentityBackgroundResponse.class);
+        when(identityOnboardingService.saveIdentity(user, request)).thenReturn(body);
+        ResponseEntity<IdentityBackgroundResponse> response = controller.saveIdentity(request);
+        assertEquals("saveIdentity:SAVE", response.getHeaders().getFirst("X-Identity-Op"));
     }
 
     @Test
@@ -112,6 +134,20 @@ class IdentityOnboardingControllerTest {
     }
 
     @Test
+    void submitSelfieParsesLongDocumentIdAndFalseBooleanMatch() {
+        when(identityOnboardingService.submitSelfie(user, 99L, false)).thenReturn(Map.of("photoStatus", "IN_PROGRESS"));
+        controller.submitSelfie(Map.of("documentId", 99L, "faceMatchConfirmed", false));
+        verify(identityOnboardingService).submitSelfie(user, 99L, false);
+    }
+
+    @Test
+    void submitSelfieParsesStringFalseMatch() {
+        when(identityOnboardingService.submitSelfie(user, 8L, false)).thenReturn(Map.of("photoStatus", "IN_PROGRESS"));
+        controller.submitSelfie(Map.of("documentId", "8", "faceMatchConfirmed", "false"));
+        verify(identityOnboardingService).submitSelfie(user, 8L, false);
+    }
+
+    @Test
     void submitSelfieNullBodyUsesDefaults() {
         when(identityOnboardingService.submitSelfie(user, null, false)).thenReturn(Map.of("photoStatus", "IN_PROGRESS"));
         controller.submitSelfie(null);
@@ -122,6 +158,16 @@ class IdentityOnboardingControllerTest {
     void submitSelfieIgnoresNullFields() {
         when(identityOnboardingService.submitSelfie(user, null, false)).thenReturn(Map.of("photoStatus", "IN_PROGRESS"));
         controller.submitSelfie(Map.of("other", "x"));
+        verify(identityOnboardingService).submitSelfie(user, null, false);
+    }
+
+    @Test
+    void submitSelfieIgnoresExplicitNullDocumentAndMatch() {
+        when(identityOnboardingService.submitSelfie(user, null, false)).thenReturn(Map.of("photoStatus", "IN_PROGRESS"));
+        java.util.Map<String, Object> body = new java.util.HashMap<>();
+        body.put("documentId", null);
+        body.put("faceMatchConfirmed", null);
+        controller.submitSelfie(body);
         verify(identityOnboardingService).submitSelfie(user, null, false);
     }
 
