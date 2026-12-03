@@ -13,6 +13,7 @@ import com.SocialPairly_Workflow_Manager.dto.CustomerCareRequest;
 import com.SocialPairly_Workflow_Manager.dto.RefundTokenAdjustment;
 import com.SocialPairly_Workflow_Manager.dto.SupportAttachment;
 import com.SocialPairly_Workflow_Manager.repository.PlanRepository;
+import com.SocialPairly_Workflow_Manager.util.EmailLinkOrigin;
 import com.SocialPairly_Workflow_Manager.util.EmailTemplateBuilder;
 import com.SocialPairly_Workflow_Manager.util.LogMasker;
 import jakarta.mail.MessagingException;
@@ -74,11 +75,33 @@ public class EmailService {
     @Value("${spring.profiles.active:local}")
     private String activeProfiles;
 
+    /** Hosts a request-derived link may point at (localhost, the IP, the domain). */
+    @Value("${app.email.allowed-hosts:" + EmailLinkOrigin.DEFAULT_ALLOWED_HOSTS + "}")
+    private String allowedHosts;
+
     /**
-     * Link base for emails, without a trailing slash. A deployed profile (prod/preprod) must never mail
-     * localhost links, so a misconfigured localhost value falls back to the public domain with a warning.
+     * Link base for emails, without a trailing slash.
+     *
+     * <ol>
+     *   <li>The site the member used for the action that triggered the mail (local UI, IP or domain),
+     *       when its host is allowlisted. On async threads it was captured by the task decorator.</li>
+     *   <li>Otherwise {@code app.email.base-url} (scheduled jobs, unknown or untrusted hosts).</li>
+     * </ol>
+     * A deployed profile (prod/preprod) never mails localhost links: a loopback request origin is ignored and a
+     * misconfigured localhost value falls back to the public domain with a warning.
      */
     String baseUrl() {
+        String requestOrigin = EmailLinkOrigin.propagated();
+        if (requestOrigin == null) {
+            requestOrigin = EmailLinkOrigin.fromCurrentRequest(allowedHosts);
+        }
+        if (requestOrigin != null && !(EmailLinkOrigin.isLoopback(requestOrigin) && isDeployedProfile())) {
+            return requestOrigin;
+        }
+        return configuredBaseUrl();
+    }
+
+    private String configuredBaseUrl() {
         String base = stripTrailingSlashes(appBaseUrl);
         if (isLocalAddress(base) && isDeployedProfile()) {
             String fallback = stripTrailingSlashes(publicBaseUrl);

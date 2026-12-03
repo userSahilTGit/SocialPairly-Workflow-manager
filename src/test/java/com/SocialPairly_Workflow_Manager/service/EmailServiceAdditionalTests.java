@@ -332,6 +332,87 @@ class EmailServiceAdditionalTests {
         org.junit.jupiter.api.Assertions.assertTrue(bodies.get(0).contains("href=\"https://www.socialpairly.com/\""));
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void clearBoundRequest() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
+    private void bindRequest(String origin, String referer, String forwardedHost) {
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        if (origin != null) {
+            request.addHeader("Origin", origin);
+        }
+        if (referer != null) {
+            request.addHeader("Referer", referer);
+        }
+        if (forwardedHost != null) {
+            request.addHeader("X-Forwarded-Host", forwardedHost);
+            request.addHeader("X-Forwarded-Proto", "http");
+        }
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+    }
+
+    private String invitationHtmlFor(String origin, String referer, String forwardedHost) throws Exception {
+        MimeMessage message = new MimeMessage(Session.getDefaultInstance(new Properties()));
+        when(mailSender.createMimeMessage()).thenReturn(message);
+        bindRequest(origin, referer, forwardedHost);
+        emailService.sendEventInvitationEmail(validUser(), sampleEvent());
+        return htmlOf(message);
+    }
+
+    /** Event created from localhost, the IP or the domain mails a link back to that same site. */
+    @Test
+    void eventInvitationLinksBackToTheSiteTheAdminUsed() throws Exception {
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "http://configured.invalid");
+        ReflectionTestUtils.setField(emailService, "activeProfiles", "local");
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                invitationHtmlFor("http://localhost:3001", null, null).contains("href=\"http://localhost:3001/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                invitationHtmlFor("http://3.151.77.90", null, null).contains("href=\"http://3.151.77.90/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                invitationHtmlFor("https://www.socialpairly.com", null, null).contains("href=\"https://www.socialpairly.com/\""));
+        // nginx-only headers (no Origin/Referer, e.g. a plain GET) still resolve to the IP.
+        org.junit.jupiter.api.Assertions.assertTrue(
+                invitationHtmlFor(null, null, "3.151.77.90").contains("href=\"http://3.151.77.90/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                invitationHtmlFor(null, "https://www.socialpairly.com/admin/events", null)
+                        .contains("href=\"https://www.socialpairly.com/\""));
+    }
+
+    @Test
+    void untrustedRequestOriginFallsBackToConfiguredBaseUrl() throws Exception {
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://www.socialpairly.com");
+        ReflectionTestUtils.setField(emailService, "activeProfiles", "local");
+
+        String html = invitationHtmlFor("https://evil.example.com", null, null);
+
+        org.junit.jupiter.api.Assertions.assertFalse(html.contains("evil.example.com"));
+        org.junit.jupiter.api.Assertions.assertTrue(html.contains("href=\"https://www.socialpairly.com/\""));
+    }
+
+    @Test
+    void deployedProfileIgnoresLoopbackRequestOrigin() {
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://www.socialpairly.com");
+        ReflectionTestUtils.setField(emailService, "publicBaseUrl", "https://www.socialpairly.com");
+        ReflectionTestUtils.setField(emailService, "activeProfiles", "prod");
+
+        bindRequest("http://localhost:3000", null, null);
+        org.junit.jupiter.api.Assertions.assertEquals("https://www.socialpairly.com", emailService.baseUrl());
+
+        bindRequest("http://3.151.77.90", null, null);
+        org.junit.jupiter.api.Assertions.assertEquals("http://3.151.77.90", emailService.baseUrl());
+    }
+
+    @Test
+    void asyncThreadUsesOriginCapturedAtSubmitTime() {
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "http://configured.invalid");
+        com.SocialPairly_Workflow_Manager.util.EmailLinkOrigin.runWith("http://3.151.77.90", () ->
+                org.junit.jupiter.api.Assertions.assertEquals("http://3.151.77.90", emailService.baseUrl()));
+        org.junit.jupiter.api.Assertions.assertEquals("http://configured.invalid", emailService.baseUrl());
+    }
+
     /** Creating an event locally mails links to the local UI. */
     @Test
     void eventInvitationLinksToLocalUiOnLocalProfile() throws Exception {
