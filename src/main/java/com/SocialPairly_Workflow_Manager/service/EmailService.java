@@ -61,11 +61,62 @@ public class EmailService {
     private String supportEmail;
 
     /**
-     * Public site used for every link inside emails. Deliberately NOT {@code app.frontend.url}, which
-     * defaults to http://localhost:&lt;port&gt; for local Stripe redirects and must never reach a mailbox.
+     * Base URL for every link inside emails: the local UI on the {@code local} profile, the public domain
+     * on prod/preprod (see application*.properties). Always read it through {@link #baseUrl()}.
      */
     @Value("${app.email.base-url:https://www.socialpairly.com}")
     private String appBaseUrl;
+
+    /** Used instead of a localhost base URL when a deployed (prod/preprod) profile is active. */
+    @Value("${app.email.public-url:https://www.socialpairly.com}")
+    private String publicBaseUrl;
+
+    @Value("${spring.profiles.active:local}")
+    private String activeProfiles;
+
+    /**
+     * Link base for emails, without a trailing slash. A deployed profile (prod/preprod) must never mail
+     * localhost links, so a misconfigured localhost value falls back to the public domain with a warning.
+     */
+    String baseUrl() {
+        String base = stripTrailingSlashes(appBaseUrl);
+        if (isLocalAddress(base) && isDeployedProfile()) {
+            String fallback = stripTrailingSlashes(publicBaseUrl);
+            if (!fallback.isEmpty() && !isLocalAddress(fallback)) {
+                log.warn("app.email.base-url resolves to '{}' while profile(s) '{}' are active; using '{}' for email links."
+                        + " Set APP_EMAIL_BASE_URL on this server.", base, activeProfiles, fallback);
+                return fallback;
+            }
+        }
+        return base;
+    }
+
+    private boolean isDeployedProfile() {
+        if (activeProfiles == null) {
+            return false;
+        }
+        for (String profile : activeProfiles.split(",")) {
+            String p = profile.trim().toLowerCase(Locale.ROOT);
+            if (p.equals("prod") || p.equals("preprod")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLocalAddress(String url) {
+        String u = url == null ? "" : url.toLowerCase(Locale.ROOT);
+        return u.contains("://localhost") || u.contains("://127.0.0.1") || u.contains("://[::1]")
+                || u.contains("://0.0.0.0");
+    }
+
+    private static String stripTrailingSlashes(String url) {
+        String u = url == null ? "" : url.trim();
+        while (u.endsWith("/")) {
+            u = u.substring(0, u.length() - 1);
+        }
+        return u;
+    }
 
     /** Only one SMTP dialog at a time. Gmail answers 421 when many sessions open together. */
     private final Object smtpSendLock = new Object();
@@ -92,7 +143,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String profileUrl = appBaseUrl + "/profile";
+        String profileUrl = baseUrl() + "/profile";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph("Welcome to " + appName + "! We're thrilled to have you on board.")
@@ -123,7 +174,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String subscriptionsUrl = appBaseUrl + "/subscriptions";
+        String subscriptionsUrl = baseUrl() + "/subscriptions";
         List<Plan> plans = loadPromotedPlans();
 
         StringBuilder planCards = new StringBuilder();
@@ -181,7 +232,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/";
+        String dashboardUrl = baseUrl() + "/";
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -217,7 +268,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/";
+        String dashboardUrl = baseUrl() + "/";
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -252,7 +303,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
+        String dashboardUrl = baseUrl() + "/events/" + event.getId();
         String eventDate = event.getEventDate().format(DATE_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -295,7 +346,7 @@ public class EmailService {
 
         String recipientName = formatUserName(recipient);
         String reactingName = formatUserName(reactingUser);
-        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
+        String dashboardUrl = baseUrl() + "/events/" + event.getId();
         String reactionLabel = formatReactionLabel(reactionType);
 
         String body = EmailTemplateBuilder.paragraph("Hi " + recipientName + ",")
@@ -323,7 +374,7 @@ public class EmailService {
 
         Plan trendingPlan = findTrendingPlan();
         String userName = formatUserName(user);
-        String subscriptionsUrl = appBaseUrl + "/subscriptions";
+        String subscriptionsUrl = baseUrl() + "/subscriptions";
         List<String> features = parsePlanFeatures(trendingPlan);
         String discountNote = buildDiscountNote(trendingPlan);
 
@@ -361,7 +412,7 @@ public class EmailService {
 
         Plan plan = subscription.getPlan();
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/subscriptions";
+        String dashboardUrl = baseUrl() + "/subscriptions";
         String billingCycle = formatBillingCycle(plan);
         String renewalDate = subscription.getCurrentPeriodEnd().format(DATE_FORMAT);
         String transactionId = resolveTransactionId(payment);
@@ -441,7 +492,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String slotUrl = appBaseUrl + "/subscriptions";
+        String slotUrl = baseUrl() + "/subscriptions";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph(
@@ -468,7 +519,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String bankDetailsUrl = appBaseUrl + "/subscriptions";
+        String bankDetailsUrl = baseUrl() + "/subscriptions";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph("Good news! Your refund request has been approved by our admin team.")
@@ -817,7 +868,7 @@ public class EmailService {
         if (recipientEmails == null || recipientEmails.isEmpty() || callback == null) {
             return;
         }
-        String dashboardUrl = appBaseUrl + "/admin/customer-support";
+        String dashboardUrl = baseUrl() + "/admin/customer-support";
         String phone = callback.getPhoneNumber() == null ? "" : callback.getPhoneNumber().trim();
         String note = callback.getNote() == null || callback.getNote().isBlank()
                 ? "No note provided"
