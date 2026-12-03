@@ -60,11 +60,12 @@ public class EmailService {
     @Value("${app.support.email:customercare@socialpairly.com}")
     private String supportEmail;
 
+    /**
+     * Public site used for every link inside emails. Deliberately NOT {@code app.frontend.url}, which
+     * defaults to http://localhost:&lt;port&gt; for local Stripe redirects and must never reach a mailbox.
+     */
     @Value("${app.email.base-url:https://www.socialpairly.com}")
     private String appBaseUrl;
-
-    @Value("${app.frontend.url}")
-    private String frontendUrl;
 
     /** Only one SMTP dialog at a time. Gmail answers 421 when many sessions open together. */
     private final Object smtpSendLock = new Object();
@@ -180,7 +181,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = frontendUrl + "/";
+        String dashboardUrl = appBaseUrl + "/";
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -216,7 +217,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = frontendUrl + "/";
+        String dashboardUrl = appBaseUrl + "/";
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -251,7 +252,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = frontendUrl + "/events/" + event.getId();
+        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
         String eventDate = event.getEventDate().format(DATE_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -294,7 +295,7 @@ public class EmailService {
 
         String recipientName = formatUserName(recipient);
         String reactingName = formatUserName(reactingUser);
-        String dashboardUrl = frontendUrl + "/events/" + event.getId();
+        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
         String reactionLabel = formatReactionLabel(reactionType);
 
         String body = EmailTemplateBuilder.paragraph("Hi " + recipientName + ",")
@@ -816,7 +817,7 @@ public class EmailService {
         if (recipientEmails == null || recipientEmails.isEmpty() || callback == null) {
             return;
         }
-        String dashboardUrl = frontendUrl + "/admin/customer-support";
+        String dashboardUrl = appBaseUrl + "/admin/customer-support";
         String phone = callback.getPhoneNumber() == null ? "" : callback.getPhoneNumber().trim();
         String note = callback.getNote() == null || callback.getNote().isBlank()
                 ? "No note provided"

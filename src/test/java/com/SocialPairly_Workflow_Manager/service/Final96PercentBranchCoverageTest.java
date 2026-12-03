@@ -444,7 +444,6 @@ class Final96PercentBranchCoverageTest {
         ReflectionTestUtils.setField(emailSvc, "appName", "SocialPairly");
         ReflectionTestUtils.setField(emailSvc, "supportEmail", null);
         ReflectionTestUtils.setField(emailSvc, "appBaseUrl", "https://www.socialpairly.com");
-        ReflectionTestUtils.setField(emailSvc, "frontendUrl", "http://localhost:3000");
 
         Plan barePlan = new Plan();
         barePlan.setPlanName("Basic");

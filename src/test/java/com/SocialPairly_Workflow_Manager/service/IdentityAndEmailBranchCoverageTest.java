@@ -290,7 +290,6 @@ class IdentityAndEmailBranchCoverageTest {
         ReflectionTestUtils.setField(emailService, "appName", "SocialPairly");
         ReflectionTestUtils.setField(emailService, "supportEmail", "customercare@socialpairly.com");
         ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://www.socialpairly.com");
-        ReflectionTestUtils.setField(emailService, "frontendUrl", "http://localhost:3000");
         ReflectionTestUtils.setField(emailService, "minSendGapMs", 1L);
         ReflectionTestUtils.setField(emailService, "maxSendAttempts", 2);
         ReflectionTestUtils.setField(emailService, "initialBackoffMs", 1L);

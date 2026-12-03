@@ -294,17 +294,61 @@ class EmailServiceAdditionalTests {
         verify(mailSender, never()).send(any(MimeMessage.class));
 
         when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
-        ReflectionTestUtils.setField(emailService, "frontendUrl", "https://app.test");
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://app.test");
         emailService.sendEventInvitationEmail(validUser(), event);
         emailService.sendEventUpdateEmail(validUser(), event);
         emailService.sendInvitationAcceptedEmail(validUser(), event, "ENTRY");
         verify(mailSender, times(3)).send(any(MimeMessage.class));
     }
 
+    /** Event emails must link to the public email base URL, never to a localhost frontend default. */
+    @Test
+    void eventEmailsLinkToPublicBaseUrlNotLocalhost() throws Exception {
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://www.socialpairly.com");
+        EventDetail event = sampleEvent();
+        User reactor = validUser();
+        reactor.setFirstName("Sam");
+
+        java.util.List<String> bodies = new java.util.ArrayList<>();
+        when(mailSender.createMimeMessage()).thenAnswer(inv -> new MimeMessage(Session.getDefaultInstance(new Properties())));
+        doAnswer(inv -> {
+            bodies.add(htmlOf(inv.getArgument(0)));
+            return null;
+        }).when(mailSender).send(any(MimeMessage.class));
+
+        emailService.sendEventInvitationEmail(validUser(), event);
+        emailService.sendEventUpdateEmail(validUser(), event);
+        emailService.sendInvitationAcceptedEmail(validUser(), event, "ENTRY");
+        emailService.sendProfileReactionEmail(validUser(), reactor, event, ReactionType.Wave);
+
+        org.junit.jupiter.api.Assertions.assertEquals(4, bodies.size());
+        for (String html : bodies) {
+            org.junit.jupiter.api.Assertions.assertFalse(html.contains("localhost"), "email contains a localhost link");
+            org.junit.jupiter.api.Assertions.assertTrue(html.contains("https://www.socialpairly.com"),
+                    "email does not link to the public base URL");
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(bodies.get(0).contains("href=\"https://www.socialpairly.com/\""));
+    }
+
+    private static String htmlOf(jakarta.mail.Part part) throws Exception {
+        Object content = part.getContent();
+        if (content instanceof String text) {
+            return text;
+        }
+        if (content instanceof jakarta.mail.Multipart multipart) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < multipart.getCount(); i++) {
+                sb.append(htmlOf(multipart.getBodyPart(i)));
+            }
+            return sb.toString();
+        }
+        return "";
+    }
+
     @Test
     void sendProfileReactionEmailCoversAllReactionLabels() {
         when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
-        ReflectionTestUtils.setField(emailService, "frontendUrl", "https://app.test");
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://app.test");
         EventDetail event = sampleEvent();
         User reactor = validUser();
         reactor.setFirstName("Sam");

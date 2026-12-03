@@ -172,7 +172,7 @@ class CallbackTimeSlotsTest {
         ReflectionTestUtils.setField(realEmail, "senderEmail", "noreply@socialpairly.com");
         ReflectionTestUtils.setField(realEmail, "supportEmail", "customercare@socialpairly.com");
         ReflectionTestUtils.setField(realEmail, "appName", "SocialPairly");
-        ReflectionTestUtils.setField(realEmail, "frontendUrl", "http://localhost:3000");
+        ReflectionTestUtils.setField(realEmail, "appBaseUrl", "http://localhost:3000");
         realEmail.sendPremiumCallbackRequestEmails(List.of("support@socialpairly.com"), activeRow);
         verify(mailSender, atLeastOnce()).send(any(MimeMessage.class));
     }
