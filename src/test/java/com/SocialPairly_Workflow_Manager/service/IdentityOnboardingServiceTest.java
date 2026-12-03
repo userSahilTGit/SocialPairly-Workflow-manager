@@ -247,12 +247,58 @@ class IdentityOnboardingServiceTest {
     }
 
     private static IdentityBackgroundRequest primaryPhoneRequest(String primaryPhone) {
+        return phoneRequest(primaryPhone, null);
+    }
+
+    private static IdentityBackgroundRequest phoneRequest(String primaryPhone, String secondaryPhone) {
         return new IdentityBackgroundRequest(
                 IdentityOnboardingService.ACTION_SAVE_LATER,
                 null, "Ada", null, "Lovelace", null, null,
                 null, null, null, null,
-                null, primaryPhone, null, null, null, null,
+                null, primaryPhone, secondaryPhone, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void secondaryPhoneAcceptsUsNumbers() {
+        service.saveIdentity(user, phoneRequest(null, "+1-4155550123"));
+        assertEquals("+1-4155550123", user.getSecondaryPhone());
+
+        service.saveIdentity(user, phoneRequest(null, "(415) 555-0199"));
+        assertEquals("+1-4155550199", user.getSecondaryPhone());
+
+        service.saveIdentity(user, phoneRequest(null, "+14155550177"));
+        assertEquals("+1-4155550177", user.getSecondaryPhone());
+    }
+
+    @Test
+    void secondaryPhoneRejectsNonUsNumbers() {
+        for (String bad : new String[] {"+91-9876543210", "+44-7911123456", "+919876543210", "12345"}) {
+            BadRequestException ex = assertThrows(BadRequestException.class,
+                    () -> service.saveIdentity(user, phoneRequest(null, bad)),
+                    "expected rejection for " + bad);
+            assertTrue(ex.getMessage().contains("US phone number"), ex.getMessage());
+        }
+    }
+
+    @Test
+    void primaryPhoneRejectsNewNonUsNumber() {
+        user.setPhoneNumber("oauth:1a2b3c");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, primaryPhoneRequest("+91-9123456789")));
+
+        assertTrue(ex.getMessage().contains("US phone number"));
+        assertEquals("oauth:1a2b3c", user.getPhoneNumber());
+    }
+
+    @Test
+    void primaryPhoneAcceptsNewUsNumber() {
+        user.setPhoneNumber("oauth:1a2b3c");
+
+        service.saveIdentity(user, primaryPhoneRequest("+1-4155550123"));
+
+        assertEquals("+1-4155550123", user.getPhoneNumber());
     }
 
     @Test
@@ -283,7 +329,7 @@ class IdentityOnboardingServiceTest {
 
         service.saveIdentity(user, primaryPhoneRequest("9123456789"));
 
-        assertEquals("+91-9123456789", user.getPhoneNumber());
+        assertEquals("+1-9123456789", user.getPhoneNumber());
         assertFalse(user.isPhoneVerified());
     }
 

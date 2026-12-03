@@ -1211,7 +1211,7 @@ class IdentityOnboardingServiceCoverageTest {
             IdentityBackgroundRequest req = new IdentityBackgroundRequest(
                     "SAVE_LATER", "Mr.", "Ada", "Marie", "Lovelace", "Jr.", "Addie",
                     LocalDate.of(1990, 5, 15), "She/Her", "Woman", "MATCHES",
-                    "ada2@example.com", "+919876543210", "+919876543212", "+919876543213",
+                    "ada2@example.com", "+919876543210", "+14155550112", "+919876543213",
                     "EMAIL", "MORNING",
                     residence, previousAddresses, nationality, immigration, relationship,
                     family, educations, career, financial, safety, civilJudgment,
@@ -1292,9 +1292,10 @@ class IdentityOnboardingServiceCoverageTest {
             IdentityBackgroundRequest req = new IdentityBackgroundRequest(
                     "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
                     null, null, null, null,
-                    null, "+919876543299", null, null, null, null,
+                    null, "+14155550123", null, null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
-            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+            BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+            assertEquals(IdentityOnboardingService.PRIMARY_PHONE_LOCKED_MESSAGE, ex.getMessage());
             assertTrue(user.isPhoneVerified());
             assertEquals("+919876543210", user.getPhoneNumber());
         }

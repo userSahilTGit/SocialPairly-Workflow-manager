@@ -330,6 +330,8 @@ public class UserMediaService {
                         item.getFirstName(),
                         item.getLastName(),
                         item.getEmail()))
+                // Admin-only listing: lets moderators search by email. Not set on member-facing DTOs.
+                .userEmail(item.getEmail() == null ? null : item.getEmail().trim())
                 .mediaUrl("/api/media/" + item.getId() + "/stream")
                 .mediaType(item.getMediaType())
                 .fileSizeKb(item.getFileSizeKb())

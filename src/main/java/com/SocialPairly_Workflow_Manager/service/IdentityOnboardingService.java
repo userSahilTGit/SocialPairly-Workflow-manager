@@ -1471,8 +1471,10 @@ public class IdentityOnboardingService {
             secondaryEmail = secondaryEmail.toLowerCase(Locale.ROOT);
         }
 
-        String primaryPhone = optionalPhone(request.primaryPhone());
-        String secondaryPhone = optionalPhone(request.secondaryPhone());
+        String primaryPhone = optionalUsContactPhone(
+                request.primaryPhone(), "Primary contact number", user.getPhoneNumber());
+        String secondaryPhone = optionalUsContactPhone(
+                request.secondaryPhone(), "Secondary contact number", null);
         String homePhone = optionalPhone(request.homePhone());
 
         String contactMethod = normalizeOptional(request.preferredContactMethod()).toUpperCase(Locale.ROOT);
@@ -1537,6 +1539,36 @@ public class IdentityOnboardingService {
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException(ex.getMessage());
         }
+    }
+
+    static final String US_COUNTRY_CODE = "+1";
+
+    /**
+     * Primary and secondary contact numbers must be US numbers (+1 and exactly 10 digits).
+     * A bare 10-digit number is read as US. {@code lockedCurrent} is the member's already-saved primary
+     * number: sending it back unchanged is allowed so legacy non-US members can still save the form
+     * (changing it is blocked separately by {@link #PRIMARY_PHONE_LOCKED_MESSAGE}).
+     */
+    private String optionalUsContactPhone(String raw, String label, String lockedCurrent) {
+        String trimmed = trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        PhoneNumberNormalizer.PhoneParts parts;
+        try {
+            parts = PhoneNumberNormalizer.parse(trimmed, US_COUNTRY_CODE);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(label + " must be a US phone number (+1 followed by 10 digits).");
+        }
+        String stored = parts.countryCode() + "-" + parts.national();
+        if (!US_COUNTRY_CODE.equals(parts.countryCode())) {
+            if (lockedCurrent != null
+                    && PhoneNumberNormalizer.sameNumber(stored, lockedCurrent, defaultCountryCode)) {
+                return stored;
+            }
+            throw new BadRequestException(label + " must be a US phone number (+1 followed by 10 digits).");
+        }
+        return stored;
     }
 
     private void validateNameField(String field, String value, boolean required) {

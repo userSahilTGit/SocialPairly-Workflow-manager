@@ -643,7 +643,7 @@ class IdentityOnboardingServiceBranchCoverageTest {
             IdentityBackgroundRequest req = new IdentityBackgroundRequest(
                     "SAVE_LATER", null, "Ada", "Marie", "Lovelace", "None", "Addie",
                     LocalDate.of(1990, 1, 1), "She/Her", "Woman", "public",
-                    "ADA@Example.COM", "+919876543210", null, null,
+                    "ADA@Example.COM", "+14155550123", null, null,
                     "email", "evening",
                     null, null, null, null, null, null, null, null, null, null, null,
                     null, null, null, null);
