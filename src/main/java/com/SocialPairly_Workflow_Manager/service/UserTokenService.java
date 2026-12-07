@@ -50,6 +50,18 @@ public class UserTokenService {
         return user.getUserTokens();
     }
 
+    /** Returns tokens a member spent on an event booking (e.g. admin removed them from the event). */
+    @Transactional
+    public int refundTokens(User user, int amount) {
+        if (user == null || amount <= 0) {
+            return getBalance(user);
+        }
+        user.setUserTokens(user.getUserTokens() + amount);
+        userRepository.save(user);
+        log.info("Refunded {} tokens to userId={}, new balance={}", amount, user.getId(), user.getUserTokens());
+        return user.getUserTokens();
+    }
+
     @Transactional
     public int creditTokensFromPlan(User user, Plan plan) {
         int tokensToAdd = parsePlanTokens(plan != null ? plan.getTokensIncluded() : null);

@@ -444,8 +444,6 @@ class Final96PercentBranchCoverageTest {
         ReflectionTestUtils.setField(emailSvc, "appName", "SocialPairly");
         ReflectionTestUtils.setField(emailSvc, "supportEmail", null);
         ReflectionTestUtils.setField(emailSvc, "appBaseUrl", "https://www.socialpairly.com");
-        ReflectionTestUtils.setField(emailSvc, "frontendUrl", "http://localhost:3000");
-
         Plan barePlan = new Plan();
         barePlan.setPlanName("Basic");
         barePlan.setTokensIncluded("   ");
@@ -526,7 +524,7 @@ class Final96PercentBranchCoverageTest {
 
         // 5. EventCandidateService & UserEventService static helpers (13 branches)
         EventCandidateDto cand = new EventCandidateDto(
-                1L, "Ada", "ada@x.com", null, null, null, null, null, null, null, null, null, false);
+                1L, "Ada", "ada@x.com", null, null, null, null, null, null, null, null, null, false, false, 0);
         assertFalse((Boolean) ReflectionTestUtils.invokeMethod(EventCandidateService.class, "matchesGender", cand, "Female"));
         assertFalse((Boolean) ReflectionTestUtils.invokeMethod(EventCandidateService.class, "matchesReligion", cand, "Hindu"));
         assertFalse((Boolean) ReflectionTestUtils.invokeMethod(EventCandidateService.class, "matchesMaritalStatus", cand, "SINGLE"));
@@ -829,7 +827,8 @@ class Final96PercentBranchCoverageTest {
         UserIdentityBackground ibMatch = new UserIdentityBackground();
         ibMatch.setUser(ecUser);
         when(bgRepo.findAll()).thenReturn(List.of(ibNullU, ibMatch));
-        EventCandidateService ecSvc = new EventCandidateService(ecUserRepo, profileRepo, lifeRepo, bgRepo);
+        EventCandidateService ecSvc = new EventCandidateService(ecUserRepo, profileRepo, lifeRepo, bgRepo,
+                mock(com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository.class));
         ecSvc.searchCandidates(null, false, "Female", "Hindu", null, null, null, null, null, "SINGLE");
         ecSvc.searchCandidates(null, null, "Male", null, null, null, null, null, null, null);
 

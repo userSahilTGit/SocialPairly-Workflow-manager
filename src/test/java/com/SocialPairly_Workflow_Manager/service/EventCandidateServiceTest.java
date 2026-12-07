@@ -39,6 +39,9 @@ class EventCandidateServiceTest {
     @Mock
     private UserIdentityBackgroundRepository userIdentityBackgroundRepository;
 
+    @Mock
+    private com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository subscriptionRepository;
+
     @InjectMocks
     private EventCandidateService eventCandidateService;
 

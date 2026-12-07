@@ -51,6 +51,12 @@ class EventServiceTest {
     @Mock
     private EmailService emailService;
 
+    @Mock
+    private UserTokenService userTokenService;
+
+    @Mock
+    private com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository subscriptionRepository;
+
     @InjectMocks
     private EventService eventService;
 
@@ -354,6 +360,36 @@ class EventServiceTest {
 
         eventService.updateEvent(1L, upsertRequest);
         verify(eventParticipantRepository).delete(toRemove);
+        verify(emailService).sendEventRemovalEmail(eq(removedUser), eq(event), eq(0), anyInt());
+    }
+
+    @Test
+    void removeParticipantShouldRefundTokensNotifyAndEmail() {
+        EventDetail event = buildEvent(1L, EventStatus.published);
+        EventParticipant participant = buildParticipant(event, memberUser, RsvpStatus.accepted);
+        participant.setBookingTokensSpent(300);
+        when(eventDetailRepository.findById(1L)).thenReturn(Optional.of(event));
+        when(eventParticipantRepository.findByEventIdAndUserId(1L, 10L)).thenReturn(Optional.of(participant));
+        when(userTokenService.refundTokens(memberUser, 300)).thenReturn(800);
+        when(userEventNotificationRepository.findByUserIdAndEventIdAndKind(anyLong(), anyLong(), anyString()))
+                .thenReturn(Optional.empty());
+        when(eventParticipantRepository.findByEventIdWithUser(1L)).thenReturn(List.of());
+
+        eventService.removeParticipant(1L, 10L);
+
+        verify(userTokenService).refundTokens(memberUser, 300);
+        verify(eventParticipantRepository).delete(participant);
+        verify(userEventNotificationRepository).save(argThat(n -> "EVENT_REMOVED".equals(n.getKind())));
+        verify(emailService).sendEventRemovalEmail(memberUser, event, 300, 800);
+    }
+
+    @Test
+    void removeParticipantShouldRejectDraftEvents() {
+        EventDetail event = buildEvent(1L, EventStatus.draft);
+        when(eventDetailRepository.findById(1L)).thenReturn(Optional.of(event));
+
+        assertThrows(BadRequestException.class, () -> eventService.removeParticipant(1L, 10L));
+        verify(userTokenService, never()).refundTokens(any(), anyInt());
     }
 
     @Test

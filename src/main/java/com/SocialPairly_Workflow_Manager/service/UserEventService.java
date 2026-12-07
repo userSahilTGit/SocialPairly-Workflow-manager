@@ -181,6 +181,9 @@ public class UserEventService {
             if (event.getEnrollmentType() != EnrollmentType.OPEN) {
                 throw new ResourceNotFoundException("You are not assigned to this event");
             }
+            if (eventService.wasRemovedFromEvent(user.getId(), eventId)) {
+                throw new BadRequestException("You were removed from this event by the SocialPairly team and cannot book it again");
+            }
             participant = new EventParticipant();
             participant.setEvent(event);
             participant.setUser(user);
@@ -278,7 +281,7 @@ public class UserEventService {
                 .map(this::toMemberPreview)
                 .toList();
 
-        return UserEventInvitationDto.from(event, members.size(), previews);
+        return UserEventInvitationDto.from(event, members.size(), previews, userTokenService.getBalance(user));
     }
 
     @Transactional
@@ -297,14 +300,24 @@ public class UserEventService {
         }
 
         if (accept) {
+            int tokenCost = event.getTokenCost() != null ? Math.max(0, event.getTokenCost()) : 0;
+            int balance = userTokenService.getBalance(user);
+            if (balance < tokenCost) {
+                throw new BadRequestException("You need " + tokenCost + " tokens to accept this invitation but only have "
+                        + balance + ". Please get more tokens from the Subscriptions page and try again.");
+            }
             ensureGenderSlotAvailable(event, user);
+            String entryCode = generateUniqueEntryCode(event.getEventCode(), user.getId());
+            if (tokenCost > 0) {
+                userTokenService.deductTokens(user, tokenCost);
+            }
             participant.setRsvpStatus(RsvpStatus.accepted);
-            participant.setEntryCode(generateUniqueEntryCode(event.getEventCode(), user.getId()));
+            participant.setEntryCode(entryCode);
             participant.setBookedAt(LocalDateTime.now());
-            participant.setBookingTokensSpent(0);
+            participant.setBookingTokensSpent(tokenCost);
             eventParticipantRepository.save(participant);
             emailService.sendInvitationAcceptedEmail(user, event, participant.getEntryCode());
-            log.info("User {} accepted event {}", user.getId(), eventId);
+            log.info("User {} accepted event {} tokens={}", user.getId(), eventId, tokenCost);
         } else {
             participant.setRsvpStatus(RsvpStatus.declined);
             eventParticipantRepository.save(participant);

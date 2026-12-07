@@ -6,6 +6,7 @@ import com.SocialPairly_Workflow_Manager.entity.User;
 import com.SocialPairly_Workflow_Manager.entity.UserIdentityBackground;
 import com.SocialPairly_Workflow_Manager.entity.UserLifeProfile;
 import com.SocialPairly_Workflow_Manager.entity.UserProfile;
+import com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserIdentityBackgroundRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserLifeProfileRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserProfileRepository;
@@ -14,9 +15,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.Period;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -27,15 +31,18 @@ public class EventCandidateService {
     private final UserProfileRepository userProfileRepository;
     private final UserLifeProfileRepository userLifeProfileRepository;
     private final UserIdentityBackgroundRepository userIdentityBackgroundRepository;
+    private final SubscriptionRepository subscriptionRepository;
 
     public EventCandidateService(UserRepository userRepository,
                                  UserProfileRepository userProfileRepository,
                                  UserLifeProfileRepository userLifeProfileRepository,
-                                 UserIdentityBackgroundRepository userIdentityBackgroundRepository) {
+                                 UserIdentityBackgroundRepository userIdentityBackgroundRepository,
+                                 SubscriptionRepository subscriptionRepository) {
         this.userRepository = userRepository;
         this.userProfileRepository = userProfileRepository;
         this.userLifeProfileRepository = userLifeProfileRepository;
         this.userIdentityBackgroundRepository = userIdentityBackgroundRepository;
+        this.subscriptionRepository = subscriptionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -50,6 +57,27 @@ public class EventCandidateService {
             String profession,
             String educationLevel,
             String maritalStatus
+    ) {
+        return searchCandidates(query, verifiedOnly, gender, religion, minAge, maxAge,
+                location, profession, educationLevel, maritalStatus, null);
+    }
+
+    /**
+     * @param subscription {@code subscribed}, {@code unsubscribed}, or null/blank/{@code all} for everyone
+     */
+    @Transactional(readOnly = true)
+    public List<EventCandidateDto> searchCandidates(
+            String query,
+            Boolean verifiedOnly,
+            String gender,
+            String religion,
+            Integer minAge,
+            Integer maxAge,
+            String location,
+            String profession,
+            String educationLevel,
+            String maritalStatus,
+            String subscription
     ) {
         List<User> users = userRepository.findByRole(Role.USER);
         if (users.isEmpty()) {
@@ -68,6 +96,7 @@ public class EventCandidateService {
                 .collect(Collectors.toMap(ib -> ib.getUser().getId(), Function.identity(), (a, b) -> a));
 
         String normalizedQuery = normalize(query);
+        Set<Long> subscribedIds = activeSubscribedUserIds();
 
         return users.stream()
                 .filter(user -> verifiedOnly == null || !verifiedOnly || user.isVerified())
@@ -75,8 +104,10 @@ public class EventCandidateService {
                         user,
                         profiles.get(user.getId()),
                         lifeProfiles.get(user.getId()),
-                        identityProfiles.get(user.getId())
+                        identityProfiles.get(user.getId()),
+                        subscribedIds.contains(user.getId())
                 ))
+                .filter(candidate -> matchesSubscription(candidate, subscription))
                 .filter(candidate -> matchesQuery(candidate, normalizedQuery))
                 .filter(candidate -> matchesGender(candidate, gender))
                 .filter(candidate -> matchesReligion(candidate, religion))
@@ -87,6 +118,25 @@ public class EventCandidateService {
                 .filter(candidate -> matchesMaritalStatus(candidate, maritalStatus))
                 .sorted((a, b) -> a.displayName().compareToIgnoreCase(b.displayName()))
                 .toList();
+    }
+
+    private Set<Long> activeSubscribedUserIds() {
+        List<Long> ids = subscriptionRepository.findActiveSubscribedUserIds(LocalDateTime.now());
+        return ids == null ? Set.of() : new HashSet<>(ids);
+    }
+
+    private static boolean matchesSubscription(EventCandidateDto candidate, String subscription) {
+        if (subscription == null || subscription.isBlank() || "all".equalsIgnoreCase(subscription.trim())) {
+            return true;
+        }
+        String wanted = subscription.trim().toLowerCase();
+        if ("subscribed".equals(wanted)) {
+            return candidate.subscribed();
+        }
+        if ("unsubscribed".equals(wanted)) {
+            return !candidate.subscribed();
+        }
+        return true;
     }
 
     private static String normalize(String value) {

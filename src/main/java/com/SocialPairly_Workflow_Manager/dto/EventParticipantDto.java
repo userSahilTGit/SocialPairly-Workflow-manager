@@ -19,9 +19,17 @@ public record EventParticipantDto(
         RsvpStatus rsvpStatus,
         String entryCode,
         VerificationStatus verificationStatus,
-        LocalDateTime assignedAt
+        LocalDateTime assignedAt,
+        int bookingTokensSpent,
+        String invitedVia,
+        boolean subscribed,
+        int userTokens
 ) {
     public static EventParticipantDto from(EventParticipant participant, String eventCode) {
+        return from(participant, eventCode, false);
+    }
+
+    public static EventParticipantDto from(EventParticipant participant, String eventCode, boolean subscribed) {
         var user = participant.getUser();
         var profile = user.getProfile();
         String displayName = buildDisplayName(user.getPreferredName(), user.getFirstName(), user.getLastName());
@@ -42,7 +50,11 @@ public record EventParticipantDto(
                 participant.getRsvpStatus(),
                 participant.getEntryCode(),
                 participant.getVerificationStatus(),
-                participant.getAssignedAt()
+                participant.getAssignedAt(),
+                participant.getBookingTokensSpent(),
+                participant.getInvitedVia(),
+                subscribed,
+                user.getUserTokens()
         );
     }
 

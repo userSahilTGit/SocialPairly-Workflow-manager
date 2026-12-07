@@ -24,9 +24,19 @@ public record EventCandidateDto(
         String maritalStatus,
         String educationLevel,
         String profilePhotoUrl,
-        boolean verified
+        boolean verified,
+        boolean subscribed,
+        int userTokens
 ) {
     public static EventCandidateDto from(User user, UserProfile profile, UserLifeProfile life, UserIdentityBackground identity) {
+        return from(user, profile, life, identity, false);
+    }
+
+    public static EventCandidateDto from(User user,
+                                         UserProfile profile,
+                                         UserLifeProfile life,
+                                         UserIdentityBackground identity,
+                                         boolean subscribed) {
         String displayName = buildDisplayName(user);
         Integer age = null;
         String gender = null;
@@ -68,7 +78,9 @@ public record EventCandidateDto(
                 maritalStatus,
                 educationLevel,
                 photoUrl,
-                user.isVerified()
+                user.isVerified(),
+                subscribed,
+                user.getUserTokens()
         );
     }
 

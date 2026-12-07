@@ -10,7 +10,7 @@ import org.springframework.core.env.Environment;
 import java.util.Arrays;
 
 @SpringBootApplication
-public class SocialPairlyWorkflowMangerApplication {
+public class  	SocialPairlyWorkflowMangerApplication {
 
 	private static final Logger log = LoggerFactory.getLogger(SocialPairlyWorkflowMangerApplication.class);
 

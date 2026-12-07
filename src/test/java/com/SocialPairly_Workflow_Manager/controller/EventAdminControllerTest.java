@@ -127,14 +127,14 @@ class EventAdminControllerTest {
     void searchCandidatesShouldDelegateToService() {
         EventCandidateDto candidate = new EventCandidateDto(
                 1L, "Alice", "alice@example.com", "F", 28, null,
-                "Engineer", "Austin", "TX", "Single", "BS", null, true
+                "Engineer", "Austin", "TX", "Single", "BS", null, true, true, 600
         );
         when(eventCandidateService.searchCandidates(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()
         )).thenReturn(List.of(candidate));
 
         ResponseEntity<List<EventCandidateDto>> response = eventAdminController.searchCandidates(
-                "alice", true, "F", null, 25, 35, "Austin", "Engineer", "BS", "Single");
+                "alice", true, "F", null, 25, 35, "Austin", "Engineer", "BS", "Single", "subscribed");
 
         assertEquals(1, response.getBody().size());
     }
@@ -143,7 +143,8 @@ class EventAdminControllerTest {
     void verifyEntryCodeShouldDelegateToService() {
         EventParticipantDto participantDto = new EventParticipantDto(
                 1L, 10L, "User", "u@example.com", null, null, null,
-                "CODE-10", RsvpStatus.checked_in, "ENTRY", null, LocalDateTime.now()
+                "CODE-10", RsvpStatus.checked_in, "ENTRY", null, LocalDateTime.now(),
+                0, "MANUAL", false, 0
         );
         when(eventService.verifyEntryCode(1L, 10L, "ABC")).thenReturn(participantDto);
 
