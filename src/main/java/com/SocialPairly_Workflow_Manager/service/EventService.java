@@ -19,6 +19,7 @@ import com.SocialPairly_Workflow_Manager.exception.BadRequestException;
 import com.SocialPairly_Workflow_Manager.exception.ResourceNotFoundException;
 import com.SocialPairly_Workflow_Manager.repository.EventDetailRepository;
 import com.SocialPairly_Workflow_Manager.repository.EventParticipantRepository;
+import com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserEventNotificationRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserProfileRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserRepository;
@@ -43,25 +44,36 @@ public class EventService {
 
     private static final Logger log = LoggerFactory.getLogger(EventService.class);
 
+    static final String KIND_INVITE = "EVENT_INVITE";
+    /** Also marks the user as removed so OPEN radius enrollment does not invite them again. */
+    static final String KIND_REMOVED = "EVENT_REMOVED";
+    private static final int NOTIFICATION_TEXT_MAX = 255;
+
     private final EventDetailRepository eventDetailRepository;
     private final EventParticipantRepository eventParticipantRepository;
     private final UserRepository userRepository;
     private final UserProfileRepository userProfileRepository;
     private final UserEventNotificationRepository userEventNotificationRepository;
     private final EmailService emailService;
+    private final UserTokenService userTokenService;
+    private final SubscriptionRepository subscriptionRepository;
 
     public EventService(EventDetailRepository eventDetailRepository,
                         EventParticipantRepository eventParticipantRepository,
                         UserRepository userRepository,
                         UserProfileRepository userProfileRepository,
                         UserEventNotificationRepository userEventNotificationRepository,
-                        EmailService emailService) {
+                        EmailService emailService,
+                        UserTokenService userTokenService,
+                        SubscriptionRepository subscriptionRepository) {
         this.eventDetailRepository = eventDetailRepository;
         this.eventParticipantRepository = eventParticipantRepository;
         this.userRepository = userRepository;
         this.userProfileRepository = userProfileRepository;
         this.userEventNotificationRepository = userEventNotificationRepository;
         this.emailService = emailService;
+        this.userTokenService = userTokenService;
+        this.subscriptionRepository = subscriptionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -94,8 +106,9 @@ public class EventService {
         int confirmed = (int) participants.stream()
                 .filter(p -> p.getRsvpStatus() == RsvpStatus.accepted || p.getRsvpStatus() == RsvpStatus.checked_in)
                 .count();
+        Set<Long> subscribedIds = activeSubscribedUserIds();
         List<EventParticipantDto> participantDtos = participants.stream()
-                .map(p -> EventParticipantDto.from(p, event.getEventCode()))
+                .map(p -> EventParticipantDto.from(p, event.getEventCode(), subscribedIds.contains(p.getUser().getId())))
                 .toList();
         return EventDetailDto.from(event, participantDtos, confirmed);
     }
@@ -249,6 +262,9 @@ public class EventService {
             if (eventParticipantRepository.findByEventIdAndUserId(event.getId(), user.getId()).isPresent()) {
                 continue;
             }
+            if (wasRemovedFromEvent(user.getId(), event.getId())) {
+                continue;
+            }
 
             EventParticipant participant = new EventParticipant();
             participant.setEvent(event);
@@ -284,18 +300,123 @@ public class EventService {
         return EventParticipantDto.from(participant, event.getEventCode());
     }
 
+    /**
+     * Admin removes a member from a published event (OPEN or SELECTED). Tokens spent on the booking are
+     * refunded immediately and the member is told by email and in-app notification.
+     */
+    @Transactional
+    public EventDetailDto removeParticipant(Long eventId, Long userId) {
+        EventDetail event = findEventOrThrow(eventId);
+        if (event.getStatus() != EventStatus.published) {
+            throw new BadRequestException("Members can only be removed from published events. Edit the draft to change its members.");
+        }
+        EventParticipant participant = eventParticipantRepository.findByEventIdAndUserId(eventId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Participant not found for this event"));
+
+        releaseParticipant(event, participant);
+
+        if (event.getEnrollmentType() != EnrollmentType.OPEN) {
+            event.setMemberCount((int) eventParticipantRepository.countByEventId(eventId));
+            eventDetailRepository.save(event);
+        }
+        log.info("Admin removed userId={} from eventId={}", userId, eventId);
+        return getEvent(eventId);
+    }
+
+    /** Re-sends the invitation email + in-app notice to a member who has not responded yet. */
+    @Transactional
+    public EventParticipantDto remindParticipant(Long eventId, Long userId) {
+        EventDetail event = findEventOrThrow(eventId);
+        if (event.getStatus() != EventStatus.published) {
+            throw new BadRequestException("Reminders can only be sent for published events");
+        }
+        EventParticipant participant = eventParticipantRepository.findByEventIdAndUserId(eventId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Participant not found for this event"));
+        if (participant.getRsvpStatus() != RsvpStatus.pending) {
+            throw new BadRequestException("Only members with a pending invitation can be reminded");
+        }
+        notifyUserOfInvitation(participant.getUser(), event);
+        log.info("Admin re-sent invitation to userId={} for eventId={}", userId, eventId);
+        return EventParticipantDto.from(participant, event.getEventCode());
+    }
+
+    @Transactional(readOnly = true)
+    public boolean wasRemovedFromEvent(Long userId, Long eventId) {
+        return userEventNotificationRepository.findByUserIdAndEventIdAndKind(userId, eventId, KIND_REMOVED).isPresent();
+    }
+
+    private void releaseParticipant(EventDetail event, EventParticipant participant) {
+        User user = participant.getUser();
+        int refunded = Math.max(0, participant.getBookingTokensSpent());
+        int balance = refunded > 0
+                ? userTokenService.refundTokens(user, refunded)
+                : userTokenService.getBalance(user);
+
+        eventParticipantRepository.delete(participant);
+
+        userEventNotificationRepository.findByUserIdAndEventIdAndKind(user.getId(), event.getId(), KIND_INVITE)
+                .ifPresent(invite -> {
+                    invite.setSeen(true);
+                    invite.setDismissed(true);
+                    userEventNotificationRepository.save(invite);
+                });
+        upsertRemovedNotification(user.getId(), event, refunded);
+
+        try {
+            emailService.sendEventRemovalEmail(user, event, refunded, balance);
+        } catch (Exception ex) {
+            log.warn("Failed to email removal to userId={} eventId={}: {}", user.getId(), event.getId(), ex.getMessage());
+        }
+        log.info("Released userId={} from eventId={} refundedTokens={}", user.getId(), event.getId(), refunded);
+    }
+
+    private void upsertRemovedNotification(Long userId, EventDetail event, int refundedTokens) {
+        UserEventNotification notification = userEventNotificationRepository
+                .findByUserIdAndEventIdAndKind(userId, event.getId(), KIND_REMOVED)
+                .orElseGet(() -> {
+                    UserEventNotification created = new UserEventNotification();
+                    created.setUserId(userId);
+                    created.setEventId(event.getId());
+                    created.setKind(KIND_REMOVED);
+                    return created;
+                });
+        String body = refundedTokens > 0
+                ? "You were removed from this event. Your " + refundedTokens + " token"
+                        + (refundedTokens == 1 ? " has" : "s have") + " been refunded to your account."
+                : "You were removed from this event by the SocialPairly team.";
+        notification.setTitle(truncate("Removed from event: " + event.getTitle()));
+        notification.setBody(truncate(body));
+        notification.setSeen(false);
+        notification.setDismissed(false);
+        userEventNotificationRepository.save(notification);
+    }
+
+    private Set<Long> activeSubscribedUserIds() {
+        List<Long> ids = subscriptionRepository.findActiveSubscribedUserIds(LocalDateTime.now());
+        return ids == null ? Set.of() : new HashSet<>(ids);
+    }
+
+    private static String truncate(String value) {
+        return value != null && value.length() > NOTIFICATION_TEXT_MAX
+                ? value.substring(0, NOTIFICATION_TEXT_MAX - 1) + "…"
+                : value;
+    }
+
     private void notifyUserOfInvitation(User user, EventDetail event) {
         try {
             emailService.sendEventInvitationEmail(user, event);
         } catch (Exception ex) {
             log.warn("Failed to email invitation to userId={} eventId={}: {}", user.getId(), event.getId(), ex.getMessage());
         }
+        // Admin re-added a previously removed member — the removal notice no longer applies.
+        userEventNotificationRepository.findByUserIdAndEventIdAndKind(user.getId(), event.getId(), KIND_REMOVED)
+                .ifPresent(userEventNotificationRepository::delete);
         upsertInviteNotification(user.getId(), event);
     }
 
     private void upsertInviteNotification(Long userId, EventDetail event) {
         UserEventNotification existing = userEventNotificationRepository
-                .findByUserIdAndEventIdAndKind(userId, event.getId(), "EVENT_INVITE")
+                .findByUserIdAndEventIdAndKind(userId, event.getId(), KIND_INVITE)
                 .orElse(null);
         if (existing != null) {
             existing.setTitle("Event invitation: " + event.getTitle());
@@ -308,7 +429,7 @@ public class EventService {
         UserEventNotification notification = new UserEventNotification();
         notification.setUserId(userId);
         notification.setEventId(event.getId());
-        notification.setKind("EVENT_INVITE");
+        notification.setKind(KIND_INVITE);
         notification.setTitle("Event invitation: " + event.getTitle());
         notification.setBody(buildInviteBody(event));
         userEventNotificationRepository.save(notification);
@@ -432,7 +553,7 @@ public class EventService {
                 .filter(p -> !desiredIds.contains(p.getUser().getId()))
                 .toList();
         for (EventParticipant removed : toRemove) {
-            eventParticipantRepository.delete(removed);
+            releaseParticipant(event, removed);
         }
 
         for (Long userId : desiredIds) {

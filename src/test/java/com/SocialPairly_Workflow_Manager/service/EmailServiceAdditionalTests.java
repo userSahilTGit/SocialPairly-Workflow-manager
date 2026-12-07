@@ -294,7 +294,7 @@ class EmailServiceAdditionalTests {
         verify(mailSender, never()).send(any(MimeMessage.class));
 
         when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
-        ReflectionTestUtils.setField(emailService, "frontendUrl", "https://app.test");
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://app.test");
         emailService.sendEventInvitationEmail(validUser(), event);
         emailService.sendEventUpdateEmail(validUser(), event);
         emailService.sendInvitationAcceptedEmail(validUser(), event, "ENTRY");
@@ -304,7 +304,7 @@ class EmailServiceAdditionalTests {
     @Test
     void sendProfileReactionEmailCoversAllReactionLabels() {
         when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
-        ReflectionTestUtils.setField(emailService, "frontendUrl", "https://app.test");
+        ReflectionTestUtils.setField(emailService, "appBaseUrl", "https://app.test");
         EventDetail event = sampleEvent();
         User reactor = validUser();
         reactor.setFirstName("Sam");

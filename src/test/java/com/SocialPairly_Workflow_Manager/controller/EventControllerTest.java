@@ -62,7 +62,7 @@ class EventControllerTest {
         UserEventInvitationDto invitation = new UserEventInvitationDto(
                 10L, "CODE", "Title", "Venue", "Location",
                 LocalDate.of(2026, 6, 1), LocalTime.of(18, 0),
-                List.of("Dinner"), 3, List.of()
+                List.of("Dinner"), 3, List.of(), "SELECTED", 500, 1000
         );
         when(userEventService.getInvitation(10L, user)).thenReturn(invitation);
 
