@@ -329,7 +329,9 @@ class EmailServiceAdditionalTests {
             org.junit.jupiter.api.Assertions.assertTrue(html.contains("https://www.socialpairly.com"),
                     "email does not link to the public base URL");
         }
-        org.junit.jupiter.api.Assertions.assertTrue(bodies.get(0).contains("href=\"https://www.socialpairly.com/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                bodies.get(0).contains("href=\"https://www.socialpairly.com/?invite=" + event.getId() + "\""),
+                "invitation should deep-link with ?invite=");
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -367,18 +369,23 @@ class EmailServiceAdditionalTests {
         ReflectionTestUtils.setField(emailService, "appBaseUrl", "http://configured.invalid");
         ReflectionTestUtils.setField(emailService, "activeProfiles", "local");
 
+        long eventId = sampleEvent().getId();
         org.junit.jupiter.api.Assertions.assertTrue(
-                invitationHtmlFor("http://localhost:3001", null, null).contains("href=\"http://localhost:3001/\""));
+                invitationHtmlFor("http://localhost:3001", null, null)
+                        .contains("href=\"http://localhost:3001/?invite=" + eventId + "\""));
         org.junit.jupiter.api.Assertions.assertTrue(
-                invitationHtmlFor("http://3.151.77.90", null, null).contains("href=\"http://3.151.77.90/\""));
+                invitationHtmlFor("http://3.151.77.90", null, null)
+                        .contains("href=\"http://3.151.77.90/?invite=" + eventId + "\""));
         org.junit.jupiter.api.Assertions.assertTrue(
-                invitationHtmlFor("https://www.socialpairly.com", null, null).contains("href=\"https://www.socialpairly.com/\""));
+                invitationHtmlFor("https://www.socialpairly.com", null, null)
+                        .contains("href=\"https://www.socialpairly.com/?invite=" + eventId + "\""));
         // nginx-only headers (no Origin/Referer, e.g. a plain GET) still resolve to the IP.
         org.junit.jupiter.api.Assertions.assertTrue(
-                invitationHtmlFor(null, null, "3.151.77.90").contains("href=\"http://3.151.77.90/\""));
+                invitationHtmlFor(null, null, "3.151.77.90")
+                        .contains("href=\"http://3.151.77.90/?invite=" + eventId + "\""));
         org.junit.jupiter.api.Assertions.assertTrue(
                 invitationHtmlFor(null, "https://www.socialpairly.com/admin/events", null)
-                        .contains("href=\"https://www.socialpairly.com/\""));
+                        .contains("href=\"https://www.socialpairly.com/?invite=" + eventId + "\""));
     }
 
     @Test
@@ -389,7 +396,8 @@ class EmailServiceAdditionalTests {
         String html = invitationHtmlFor("https://evil.example.com", null, null);
 
         org.junit.jupiter.api.Assertions.assertFalse(html.contains("evil.example.com"));
-        org.junit.jupiter.api.Assertions.assertTrue(html.contains("href=\"https://www.socialpairly.com/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                html.contains("href=\"https://www.socialpairly.com/?invite=" + sampleEvent().getId() + "\""));
     }
 
     @Test
@@ -425,8 +433,9 @@ class EmailServiceAdditionalTests {
 
         verify(mailSender).send(any(MimeMessage.class));
         String html = htmlOf(mimeMessage);
-        org.junit.jupiter.api.Assertions.assertTrue(html.contains("href=\"http://localhost:3000/\""));
-        org.junit.jupiter.api.Assertions.assertFalse(html.contains("socialpairly.com/\""));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                html.contains("href=\"http://localhost:3000/?invite=" + sampleEvent().getId() + "\""));
+        org.junit.jupiter.api.Assertions.assertFalse(html.contains("socialpairly.com/?invite="));
     }
 
     @Test
@@ -538,6 +547,7 @@ class EmailServiceAdditionalTests {
 
     private EventDetail sampleEvent() {
         EventDetail event = new EventDetail();
+        event.setId(42L);
         event.setTitle("Mixer");
         event.setEventCode("EV1");
         event.setVenueName("Hall");
