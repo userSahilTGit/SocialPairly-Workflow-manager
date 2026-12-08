@@ -14,6 +14,7 @@ import com.SocialPairly_Workflow_Manager.dto.CustomerCareRequest;
 import com.SocialPairly_Workflow_Manager.dto.RefundTokenAdjustment;
 import com.SocialPairly_Workflow_Manager.dto.SupportAttachment;
 import com.SocialPairly_Workflow_Manager.repository.PlanRepository;
+import com.SocialPairly_Workflow_Manager.util.EmailLinkOrigin;
 import com.SocialPairly_Workflow_Manager.util.EmailTemplateBuilder;
 import com.SocialPairly_Workflow_Manager.util.LogMasker;
 import jakarta.mail.MessagingException;
@@ -61,9 +62,85 @@ public class EmailService {
     @Value("${app.support.email:customercare@socialpairly.com}")
     private String supportEmail;
 
-    /** Public site URL for every link placed in an email (never localhost). */
+    /**
+     * Base URL for every link inside emails: the local UI on the {@code local} profile, the public domain
+     * on prod/preprod (see application*.properties). Always read it through {@link #baseUrl()}.
+     */
     @Value("${app.email.base-url:https://www.socialpairly.com}")
     private String appBaseUrl;
+
+    /** Used instead of a localhost base URL when a deployed (prod/preprod) profile is active. */
+    @Value("${app.email.public-url:https://www.socialpairly.com}")
+    private String publicBaseUrl;
+
+    @Value("${spring.profiles.active:local}")
+    private String activeProfiles;
+
+    /** Hosts a request-derived link may point at (localhost, the IP, the domain). */
+    @Value("${app.email.allowed-hosts:" + EmailLinkOrigin.DEFAULT_ALLOWED_HOSTS + "}")
+    private String allowedHosts;
+
+    /**
+     * Link base for emails, without a trailing slash.
+     *
+     * <ol>
+     *   <li>The site the member used for the action that triggered the mail (local UI, IP or domain),
+     *       when its host is allowlisted. On async threads it was captured by the task decorator.</li>
+     *   <li>Otherwise {@code app.email.base-url} (scheduled jobs, unknown or untrusted hosts).</li>
+     * </ol>
+     * A deployed profile (prod/preprod) never mails localhost links: a loopback request origin is ignored and a
+     * misconfigured localhost value falls back to the public domain with a warning.
+     */
+    String baseUrl() {
+        String requestOrigin = EmailLinkOrigin.propagated();
+        if (requestOrigin == null) {
+            requestOrigin = EmailLinkOrigin.fromCurrentRequest(allowedHosts);
+        }
+        if (requestOrigin != null && !(EmailLinkOrigin.isLoopback(requestOrigin) && isDeployedProfile())) {
+            return requestOrigin;
+        }
+        return configuredBaseUrl();
+    }
+
+    private String configuredBaseUrl() {
+        String base = stripTrailingSlashes(appBaseUrl);
+        if (isLocalAddress(base) && isDeployedProfile()) {
+            String fallback = stripTrailingSlashes(publicBaseUrl);
+            if (!fallback.isEmpty() && !isLocalAddress(fallback)) {
+                log.warn("app.email.base-url resolves to '{}' while profile(s) '{}' are active; using '{}' for email links."
+                        + " Set APP_EMAIL_BASE_URL on this server.", base, activeProfiles, fallback);
+                return fallback;
+            }
+        }
+        return base;
+    }
+
+    private boolean isDeployedProfile() {
+        if (activeProfiles == null) {
+            return false;
+        }
+        for (String profile : activeProfiles.split(",")) {
+            String p = profile.trim().toLowerCase(Locale.ROOT);
+            if (p.equals("prod") || p.equals("preprod")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLocalAddress(String url) {
+        String u = url == null ? "" : url.toLowerCase(Locale.ROOT);
+        return u.contains("://localhost") || u.contains("://127.0.0.1") || u.contains("://[::1]")
+                || u.contains("://0.0.0.0");
+    }
+
+    private static String stripTrailingSlashes(String url) {
+        String u = url == null ? "" : url.trim();
+        while (u.endsWith("/")) {
+            u = u.substring(0, u.length() - 1);
+        }
+        return u;
+    }
 
     /** Only one SMTP dialog at a time. Gmail answers 421 when many sessions open together. */
     private final Object smtpSendLock = new Object();
@@ -90,7 +167,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String profileUrl = appBaseUrl + "/profile";
+        String profileUrl = baseUrl() + "/profile";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph("Welcome to " + appName + "! We're thrilled to have you on board.")
@@ -111,6 +188,40 @@ public class EmailService {
     }
 
     /**
+     * Admin-triggered reminder for members whose registration / profile is still incomplete.
+     */
+    public void sendProfileCompletionNudgeEmail(User user, String adminNote) {
+        if (!hasValidEmail(user)) {
+            return;
+        }
+
+        String userName = formatUserName(user);
+        String profileUrl = baseUrl() + "/profile";
+        String note = adminNote == null ? "" : adminNote.trim();
+
+        StringBuilder body = new StringBuilder();
+        body.append(EmailTemplateBuilder.paragraph("Hi " + userName + ","));
+        body.append(EmailTemplateBuilder.paragraph(
+                "We noticed your " + appName + " profile is still incomplete. "
+                        + "Finishing registration unlocks matching, events, and the rest of your member experience."));
+        if (!note.isEmpty()) {
+            body.append(EmailTemplateBuilder.labeledBlock("A note from our team", note));
+        }
+        body.append(EmailTemplateBuilder.button("Complete Your Profile", profileUrl));
+        body.append(EmailTemplateBuilder.paragraph(
+                "If you already started, you can pick up right where you left off. "
+                        + "Reply to this email if you need help."));
+        body.append(EmailTemplateBuilder.paragraph("Best regards,"));
+        body.append(EmailTemplateBuilder.paragraph("The " + appName + " Team"));
+
+        sendHtmlEmail(
+                user.getEmail(),
+                "Reminder: finish your " + appName + " profile",
+                EmailTemplateBuilder.build(appName, supportEmail, body.toString())
+        );
+    }
+
+    /**
      * Sent once, immediately after a new account is created.
      * Explains the live membership plans and invites the member to subscribe.
      */
@@ -121,7 +232,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String subscriptionsUrl = appBaseUrl + "/subscriptions";
+        String subscriptionsUrl = baseUrl() + "/subscriptions";
         List<Plan> plans = loadPromotedPlans();
 
         StringBuilder planCards = new StringBuilder();
@@ -262,7 +373,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
+        String dashboardUrl = baseUrl() + "/events/" + event.getId();
         String eventDate = event.getEventDate().format(DATE_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -305,7 +416,7 @@ public class EmailService {
 
         String recipientName = formatUserName(recipient);
         String reactingName = formatUserName(reactingUser);
-        String dashboardUrl = appBaseUrl + "/events/" + event.getId();
+        String dashboardUrl = baseUrl() + "/events/" + event.getId();
         String reactionLabel = formatReactionLabel(reactionType);
 
         String body = EmailTemplateBuilder.paragraph("Hi " + recipientName + ",")
@@ -332,7 +443,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String homeUrl = appBaseUrl + "/";
+        String homeUrl = baseUrl() + "/";
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
 
         String eventDetails = EmailTemplateBuilder.infoBox("Event Details", List.of(
@@ -376,7 +487,7 @@ public class EmailService {
 
     /** Home opens the invitation (pending) or the event workspace (accepted) for {@code ?invite=}. */
     private String eventInviteUrl(EventDetail event) {
-        return appBaseUrl + "/?invite=" + event.getId();
+        return baseUrl() + "/?invite=" + event.getId();
     }
 
     @Async
@@ -387,7 +498,7 @@ public class EmailService {
 
         Plan trendingPlan = findTrendingPlan();
         String userName = formatUserName(user);
-        String subscriptionsUrl = appBaseUrl + "/subscriptions";
+        String subscriptionsUrl = baseUrl() + "/subscriptions";
         List<String> features = parsePlanFeatures(trendingPlan);
         String discountNote = buildDiscountNote(trendingPlan);
 
@@ -425,7 +536,7 @@ public class EmailService {
 
         Plan plan = subscription.getPlan();
         String userName = formatUserName(user);
-        String dashboardUrl = appBaseUrl + "/subscriptions";
+        String dashboardUrl = baseUrl() + "/subscriptions";
         String billingCycle = formatBillingCycle(plan);
         String renewalDate = subscription.getCurrentPeriodEnd().format(DATE_FORMAT);
         String transactionId = resolveTransactionId(payment);
@@ -505,7 +616,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String slotUrl = appBaseUrl + "/subscriptions";
+        String slotUrl = baseUrl() + "/subscriptions";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph(
@@ -532,7 +643,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String bankDetailsUrl = appBaseUrl + "/subscriptions";
+        String bankDetailsUrl = baseUrl() + "/subscriptions";
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph("Good news! Your refund request has been approved by our admin team.")
@@ -881,7 +992,7 @@ public class EmailService {
         if (recipientEmails == null || recipientEmails.isEmpty() || callback == null) {
             return;
         }
-        String dashboardUrl = appBaseUrl + "/admin/customer-support";
+        String dashboardUrl = baseUrl() + "/admin/customer-support";
         String phone = callback.getPhoneNumber() == null ? "" : callback.getPhoneNumber().trim();
         String note = callback.getNote() == null || callback.getNote().isBlank()
                 ? "No note provided"

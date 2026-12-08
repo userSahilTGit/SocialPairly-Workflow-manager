@@ -13,6 +13,8 @@ public class MediaUploadResponseDto {
     private Long id;
     private Long userId;
     private String userName;
+    /** Populated only for the admin moderation listing so admins can search by email. */
+    private String userEmail;
     private String mediaUrl;
     private MediaType mediaType;
     private Double fileSizeKb;

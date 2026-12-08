@@ -643,7 +643,7 @@ class IdentityOnboardingServiceBranchCoverageTest {
             IdentityBackgroundRequest req = new IdentityBackgroundRequest(
                     "SAVE_LATER", null, "Ada", "Marie", "Lovelace", "None", "Addie",
                     LocalDate.of(1990, 1, 1), "She/Her", "Woman", "public",
-                    "ADA@Example.COM", "+919876543210", null, null,
+                    "ADA@Example.COM", "+14155550123", null, null,
                     "email", "evening",
                     null, null, null, null, null, null, null, null, null, null, null,
                     null, null, null, null);
@@ -671,6 +671,22 @@ class IdentityOnboardingServiceBranchCoverageTest {
                     null, null, null, null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
             assertThrows(BadRequestException.class, () -> service.saveIdentity(user, future));
+
+            IdentityBackgroundRequest tooOld = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE + 1), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            BadRequestException maxAgeEx = assertThrows(BadRequestException.class,
+                    () -> service.saveIdentity(user, tooOld));
+            assertTrue(maxAgeEx.getMessage().contains(String.valueOf(IdentityOnboardingService.MAX_AGE)));
+
+            IdentityBackgroundRequest centuriesOld = new IdentityBackgroundRequest(
+                    "CONTINUE", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(300), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, centuriesOld));
 
             IdentityBackgroundRequest missingName = new IdentityBackgroundRequest(
                     "CONTINUE", null, null, null, null, null, null,

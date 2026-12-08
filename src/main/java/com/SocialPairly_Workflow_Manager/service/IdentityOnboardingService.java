@@ -37,6 +37,8 @@ public class IdentityOnboardingService {
     public static final String ACTION_SAVE_LATER = "SAVE_LATER";
     public static final String ACTION_CONTINUE = "CONTINUE";
     public static final int MIN_AGE = 18;
+    /** Upper bound for date of birth (rejects centuries-old dates while allowing elderly members). */
+    public static final int MAX_AGE = 120;
     public static final long MAX_DOCUMENT_BYTES = 5L * 1024 * 1024;
     private static final int MAX_AUDIT_EVENTS = 200;
     private static final int MAX_CONSENT_EVENTS = 20;
@@ -48,6 +50,8 @@ public class IdentityOnboardingService {
     private static final int MAX_CHILDREN_COUNT = 10;
     /** Max number of pets (stored in pets_info as digits). */
     private static final int MAX_PETS_COUNT = 5;
+    /** Max languages on Identity — each language code once. */
+    private static final int MAX_LANGUAGES = 15;
 
     private static final Pattern NAME_PATTERN = Pattern.compile("^[\\p{L}][\\p{L} .'-]{0,59}$");
     private static final Pattern SSN_PATTERN = Pattern.compile("^\\d{3}-\\d{2}-\\d{4}$");
@@ -68,6 +72,9 @@ public class IdentityOnboardingService {
     private static final Set<String> PRONOUNS = Set.of(
             "", "She/Her", "He/Him", "They/Them", "She/They", "He/They", "Prefer not to say", "Self-describe"
     );
+    /** Free-text pronouns when the member chooses Self-describe (matches UI / DB column length 40). */
+    private static final Pattern CUSTOM_PRONOUN_PATTERN =
+            Pattern.compile("^[\\p{L}][\\p{L}0-9 .'/-]{0,39}$");
     private static final Set<String> GENDERS = Set.of(
             "", "Woman", "Man", "Non-binary", "Self-describe", "Prefer not to say",
             "Female", "Male", "Other"
@@ -369,6 +376,76 @@ public class IdentityOnboardingService {
     );
 
     /**
+     * Admin hard-delete / takedown of a fake or mistaken identity document image.
+     * Clears compliance front/back pointers when they reference this blob and records an audit event.
+     */
+    @Transactional
+    public void adminDeleteIdentityDocument(Long documentId, String reason, User adminActor) {
+        if (documentId == null) {
+            throw new BadRequestException("document id is required");
+        }
+        String trimmedReason = reason == null ? "" : reason.trim();
+        if (trimmedReason.isEmpty()) {
+            throw new BadRequestException("Reason is required to delete an identity document");
+        }
+        if (trimmedReason.length() > 500) {
+            throw new BadRequestException("Reason must be at most 500 characters");
+        }
+
+        UserIdentityComplianceBlob blob = blobRepository.findById(documentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Document not found"));
+        if (!ADMIN_ID_DOC_PURPOSES.contains(blob.getDocPurpose())) {
+            throw new BadRequestException("Only government ID images can be removed from this screen");
+        }
+
+        UserIdentityCompliance compliance = blob.getCompliance();
+        if (compliance == null || compliance.getUser() == null) {
+            throw new ResourceNotFoundException("Document not found");
+        }
+        User owner = compliance.getUser();
+        String purpose = blob.getDocPurpose();
+
+        if (documentId.equals(compliance.getIdFrontBlobId())) {
+            compliance.setIdFrontBlobId(null);
+        }
+        if (documentId.equals(compliance.getIdBackBlobId())) {
+            compliance.setIdBackBlobId(null);
+        }
+        removeDocumentMetaEntry(compliance, documentId);
+
+        blobRepository.delete(blob);
+        complianceRepository.save(compliance);
+
+        String ref = purpose + ":" + documentId + " reason=" + trimmedReason;
+        writeAudit(owner, adminActor == null ? owner : adminActor, "ADMIN_ID_DOC_TAKEDOWN", ref);
+    }
+
+    private void removeDocumentMetaEntry(UserIdentityCompliance compliance, Long documentId) {
+        List<Map<String, Object>> list = readMapList(compliance.getDocumentsMeta());
+        if (list.isEmpty()) {
+            return;
+        }
+        List<Map<String, Object>> kept = new ArrayList<>();
+        for (Map<String, Object> entry : list) {
+            Object idVal = entry.get("id");
+            Long id = null;
+            if (idVal instanceof Number n) {
+                id = n.longValue();
+            } else if (idVal != null) {
+                try {
+                    id = Long.parseLong(String.valueOf(idVal));
+                } catch (NumberFormatException ignored) {
+                    id = null;
+                }
+            }
+            if (!documentId.equals(id)) {
+                kept.add(entry);
+            }
+        }
+        compliance.setDocumentsMeta(writeJson(kept));
+    }
+
+    /**
      * Admin catalog of government ID uploads grouped by user (metadata only; images via stream).
      */
     @Transactional(readOnly = true)
@@ -643,8 +720,8 @@ public class IdentityOnboardingService {
                     && !STATE_OR_DL_NUMBER.matcher(number).matches()) {
                 throw new BadRequestException(
                         "STATE_ID".equals(upper)
-                                ? "State ID number must be exactly 8 digits"
-                                : "Driver's license number must be exactly 8 digits"
+                                ? "State ID number must be exactly 8 letters or numbers (no special characters)"
+                                : "Driver's license number must be exactly 8 letters or numbers (no special characters)"
                 );
             }
         }
@@ -653,6 +730,13 @@ public class IdentityOnboardingService {
             compliance.setIdDocumentType(type);
         }
         if (number != null) {
+            String upperType = (type != null ? type : compliance.getIdDocumentType());
+            if (upperType != null) {
+                String t = upperType.toUpperCase(Locale.ROOT);
+                if ("DRIVER_LICENSE".equals(t) || "STATE_ID".equals(t)) {
+                    number = number.toUpperCase(Locale.ROOT);
+                }
+            }
             compliance.setIdDocumentNumber(number);
         }
         complianceRepository.save(compliance);
@@ -852,12 +936,17 @@ public class IdentityOnboardingService {
         background.setAdditionalNationalities(writeJson(new ArrayList<>(additional)));
 
         List<Map<String, Object>> languages = new ArrayList<>();
+        Set<String> seenLanguageCodes = new LinkedHashSet<>();
         if (dto.languages() != null) {
             for (LanguageDto lang : dto.languages()) {
                 String code = trimToNull(lang.languageCode());
                 if (code == null) continue;
+                String normalized = code.toLowerCase(Locale.ROOT);
+                if (!seenLanguageCodes.add(normalized)) {
+                    throw new BadRequestException("Each language can only be added once");
+                }
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("languageCode", code.toLowerCase(Locale.ROOT));
+                row.put("languageCode", normalized);
                 String proficiency = trimToNull(lang.proficiency());
                 if (proficiency != null) {
                     validateAllowlistEnum("proficiency", proficiency.toUpperCase(Locale.ROOT),
@@ -867,6 +956,9 @@ public class IdentityOnboardingService {
                 row.put("proficiency", proficiency);
                 languages.add(row);
             }
+        }
+        if (languages.size() > MAX_LANGUAGES) {
+            throw new BadRequestException("A maximum of " + MAX_LANGUAGES + " languages is allowed");
         }
         background.setLanguages(writeJson(languages));
         backgroundRepository.save(background);
@@ -1270,7 +1362,8 @@ public class IdentityOnboardingService {
     private static final Pattern CAREER_TEXT_PATTERN = Pattern.compile("^[\\p{L}][\\p{L} ]{0,499}$");
     private static final Pattern EMPLOYER_NAME_PATTERN = Pattern.compile("^[\\p{L}][\\p{L} .'-]{0,499}$");
     private static final Pattern EMPLOYMENT_TYPE_PATTERN = Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N} /\\-]{0,79}$");
-    private static final Pattern STATE_OR_DL_NUMBER = Pattern.compile("^\\d{8}$");
+    /** Driver's license / State ID: exactly 8 alphanumeric characters, no special chars. */
+    private static final Pattern STATE_OR_DL_NUMBER = Pattern.compile("^[A-Za-z0-9]{8}$");
 
     private void validateCareerAlphanumericField(String field, String value) {
         String trimmed = trimToNull(value);
@@ -1432,13 +1525,9 @@ public class IdentityOnboardingService {
             validateNameField("preferredName", preferred, false);
         }
 
-        if (strict) {
-            if (first == null || last == null) {
-                throw new BadRequestException("First name and last name are required");
-            }
-            if (request.dateOfBirth() == null) {
-                throw new BadRequestException("Date of birth is required");
-            }
+        // first/last already required via validateNameField(..., strict); only DOB is extra for CONTINUE.
+        if (strict && request.dateOfBirth() == null) {
+            throw new BadRequestException("Date of birth is required");
         }
 
         if (request.dateOfBirth() != null) {
@@ -1451,6 +1540,10 @@ public class IdentityOnboardingService {
                 throw new UnprocessableEntityException(
                         "You must be at least " + MIN_AGE + " years old to continue");
             }
+            if (age > MAX_AGE) {
+                throw new BadRequestException(
+                        "Date of birth cannot be more than " + MAX_AGE + " years ago");
+            }
             user.set18OrOlder(true);
         }
 
@@ -1462,7 +1555,7 @@ public class IdentityOnboardingService {
         } else {
             visibility = visibility.toUpperCase(Locale.ROOT);
         }
-        validateAllowlist("pronouns", pronouns, PRONOUNS);
+        validatePronouns(pronouns);
         validateAllowlist("gender", gender, GENDERS);
         validateAllowlist("genderShownToMatches", visibility, GENDER_VISIBILITY);
 
@@ -1471,8 +1564,10 @@ public class IdentityOnboardingService {
             secondaryEmail = secondaryEmail.toLowerCase(Locale.ROOT);
         }
 
-        String primaryPhone = optionalPhone(request.primaryPhone());
-        String secondaryPhone = optionalPhone(request.secondaryPhone());
+        String primaryPhone = optionalUsContactPhone(
+                request.primaryPhone(), "Primary contact number", user.getPhoneNumber());
+        String secondaryPhone = optionalUsContactPhone(
+                request.secondaryPhone(), "Secondary contact number", null);
         String homePhone = optionalPhone(request.homePhone());
 
         String contactMethod = normalizeOptional(request.preferredContactMethod()).toUpperCase(Locale.ROOT);
@@ -1507,7 +1602,8 @@ public class IdentityOnboardingService {
     }
 
     private void applyProfileFields(UserProfile profile, IdentityBackgroundRequest request, boolean strict) {
-        if (request.dateOfBirth() != null || strict) {
+        // CONTINUE already requires DOB in validateAndApply; SAVE_LATER only updates when a value is sent.
+        if (request.dateOfBirth() != null) {
             profile.setDateOfBirth(request.dateOfBirth());
         }
         String pronouns = trimToNull(request.pronouns());
@@ -1536,6 +1632,49 @@ public class IdentityOnboardingService {
             return PhoneNumberNormalizer.toStorageFormat(trimmed, defaultCountryCode);
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException(ex.getMessage());
+        }
+    }
+
+    static final String US_COUNTRY_CODE = "+1";
+
+    /**
+     * Primary and secondary contact numbers must be US numbers (+1 and exactly 10 digits).
+     * A bare 10-digit number is read as US. {@code lockedCurrent} is the member's already-saved primary
+     * number: sending it back unchanged is allowed so legacy non-US members can still save the form
+     * (changing it is blocked separately by {@link #PRIMARY_PHONE_LOCKED_MESSAGE}).
+     */
+    private String optionalUsContactPhone(String raw, String label, String lockedCurrent) {
+        String trimmed = trimToNull(raw);
+        if (trimmed == null) {
+            return null;
+        }
+        PhoneNumberNormalizer.PhoneParts parts;
+        try {
+            parts = PhoneNumberNormalizer.parse(trimmed, US_COUNTRY_CODE);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(label + " must be a US phone number (+1 followed by 10 digits).");
+        }
+        String stored = parts.countryCode() + "-" + parts.national();
+        if (!US_COUNTRY_CODE.equals(parts.countryCode())) {
+            if (lockedCurrent != null
+                    && PhoneNumberNormalizer.sameNumber(stored, lockedCurrent, defaultCountryCode)) {
+                return stored;
+            }
+            throw new BadRequestException(label + " must be a US phone number (+1 followed by 10 digits).");
+        }
+        return stored;
+    }
+
+    /**
+     * Accepts the fixed pronoun list, the Self-describe sentinel (legacy rows), or free-text pronouns
+     * entered after choosing Self-describe in the UI.
+     */
+    private void validatePronouns(String pronouns) {
+        if (pronouns == null || pronouns.isBlank() || PRONOUNS.contains(pronouns)) {
+            return;
+        }
+        if (pronouns.length() > 40 || !CUSTOM_PRONOUN_PATTERN.matcher(pronouns).matches()) {
+            throw new BadRequestException("Unsupported value for pronouns");
         }
     }
 

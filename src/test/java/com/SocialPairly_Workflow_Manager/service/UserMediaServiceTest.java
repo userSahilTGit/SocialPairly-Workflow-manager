@@ -307,6 +307,27 @@ class UserMediaServiceTest {
         assertEquals(1, result.size());
         assertEquals(1L, result.get(0).getId());
         assertEquals("John Doe", result.get(0).getUserName());
+        // Admin listing exposes the owner's email so Media Center can search by it.
+        assertEquals("john@example.com", result.get(0).getUserEmail());
+    }
+
+    @Test
+    @DisplayName("getAllMediaForAdmin - missing email maps to null userEmail")
+    void getAllMediaForAdminWithoutEmail() {
+        when(userMediaRepository.findAllForAdminModeration()).thenAnswer(inv -> {
+            var item = org.mockito.Mockito.mock(com.SocialPairly_Workflow_Manager.dto.UserMediaAdminListItem.class);
+            when(item.getId()).thenReturn(2L);
+            when(item.getUserId()).thenReturn(9L);
+            when(item.getEmail()).thenReturn(null);
+            when(item.getMediaType()).thenReturn(MediaType.PHOTO);
+            when(item.getStatus()).thenReturn(MediaStatus.APPROVED);
+            return List.of(item);
+        });
+        List<MediaUploadResponseDto> result = service.getAllMediaForAdmin();
+        assertEquals(1, result.size());
+        assertEquals(9L, result.get(0).getUserId());
+        assertEquals(null, result.get(0).getUserEmail());
+        assertEquals("Unknown User", result.get(0).getUserName());
     }
 
     @Test

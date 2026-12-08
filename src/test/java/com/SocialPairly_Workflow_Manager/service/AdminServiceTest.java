@@ -7,6 +7,8 @@ import com.SocialPairly_Workflow_Manager.entity.QuestionType;
 import com.SocialPairly_Workflow_Manager.entity.Role;
 import com.SocialPairly_Workflow_Manager.entity.User;
 import com.SocialPairly_Workflow_Manager.entity.UserAnswer;
+import com.SocialPairly_Workflow_Manager.exception.BadRequestException;
+import com.SocialPairly_Workflow_Manager.exception.ResourceNotFoundException;
 import com.SocialPairly_Workflow_Manager.repository.PaymentRepository;
 import com.SocialPairly_Workflow_Manager.repository.QuestionRepository;
 import com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository;
@@ -20,8 +22,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -44,6 +48,9 @@ class AdminServiceTest {
 
     @Mock
     private EmployeeAccessService employeeAccessService;
+
+    @Mock
+    private EmailService emailService;
 
     @InjectMocks
     private AdminService adminService;
@@ -95,5 +102,42 @@ class AdminServiceTest {
         assertEquals(2, stats.answerDistribution().get("Favorite fruit?").size());
         assertEquals("Apple", stats.answerDistribution().get("Favorite fruit?").get(0).label());
         assertEquals(1, stats.answerDistribution().get("Favorite fruit?").get(0).count());
+    }
+
+    @Test
+    void nudgeIncompleteProfileSendsEmail() {
+        User target = new User();
+        target.setId(7L);
+        target.setEmail("incomplete@example.com");
+        target.setProfileCompleted(false);
+
+        User admin = new User();
+        admin.setId(1L);
+
+        when(userRepository.findById(7L)).thenReturn(Optional.of(target));
+
+        String result = adminService.nudgeIncompleteProfile(7L, "Please finish signup", admin);
+
+        verify(emailService).sendProfileCompletionNudgeEmail(target, "Please finish signup");
+        assertTrue(result.contains("incomplete@example.com"));
+    }
+
+    @Test
+    void nudgeIncompleteProfileRejectsCompletedProfiles() {
+        User target = new User();
+        target.setId(7L);
+        target.setEmail("done@example.com");
+        target.setProfileCompleted(true);
+        when(userRepository.findById(7L)).thenReturn(Optional.of(target));
+
+        assertThrows(BadRequestException.class,
+                () -> adminService.nudgeIncompleteProfile(7L, null, new User()));
+    }
+
+    @Test
+    void nudgeIncompleteProfileRequiresExistingUser() {
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> adminService.nudgeIncompleteProfile(99L, null, new User()));
     }
 }
