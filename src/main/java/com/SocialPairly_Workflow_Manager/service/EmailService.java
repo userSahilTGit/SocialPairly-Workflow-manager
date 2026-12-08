@@ -187,6 +187,40 @@ public class EmailService {
     }
 
     /**
+     * Admin-triggered reminder for members whose registration / profile is still incomplete.
+     */
+    public void sendProfileCompletionNudgeEmail(User user, String adminNote) {
+        if (!hasValidEmail(user)) {
+            return;
+        }
+
+        String userName = formatUserName(user);
+        String profileUrl = baseUrl() + "/profile";
+        String note = adminNote == null ? "" : adminNote.trim();
+
+        StringBuilder body = new StringBuilder();
+        body.append(EmailTemplateBuilder.paragraph("Hi " + userName + ","));
+        body.append(EmailTemplateBuilder.paragraph(
+                "We noticed your " + appName + " profile is still incomplete. "
+                        + "Finishing registration unlocks matching, events, and the rest of your member experience."));
+        if (!note.isEmpty()) {
+            body.append(EmailTemplateBuilder.labeledBlock("A note from our team", note));
+        }
+        body.append(EmailTemplateBuilder.button("Complete Your Profile", profileUrl));
+        body.append(EmailTemplateBuilder.paragraph(
+                "If you already started, you can pick up right where you left off. "
+                        + "Reply to this email if you need help."));
+        body.append(EmailTemplateBuilder.paragraph("Best regards,"));
+        body.append(EmailTemplateBuilder.paragraph("The " + appName + " Team"));
+
+        sendHtmlEmail(
+                user.getEmail(),
+                "Reminder: finish your " + appName + " profile",
+                EmailTemplateBuilder.build(appName, supportEmail, body.toString())
+        );
+    }
+
+    /**
      * Sent once, immediately after a new account is created.
      * Explains the live membership plans and invites the member to subscribe.
      */

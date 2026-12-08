@@ -729,7 +729,7 @@ class Final96PercentBranchCoverageTest {
 
         // AdminService blank answer & unknown option & old/null createdAt
         UserAnswerRepository ansRepo = mock(UserAnswerRepository.class);
-        AdminService adminSvc = new AdminService(diUserRepo, qRepo, ansRepo, subRepo, payRepo, empMock);
+        AdminService adminSvc = new AdminService(diUserRepo, qRepo, ansRepo, subRepo, payRepo, empMock, emailMock);
         User oldU = new User();
         oldU.setCreatedAt(java.time.LocalDateTime.now().minusDays(30));
         User nullDateU = new User();

@@ -1,13 +1,17 @@
 package com.SocialPairly_Workflow_Manager.controller;
 
+import com.SocialPairly_Workflow_Manager.dto.AdminIdentityDocumentTakedownRequest;
 import com.SocialPairly_Workflow_Manager.dto.AdminPlanUpgradeDetailDto;
+import com.SocialPairly_Workflow_Manager.dto.AdminProfileNudgeRequest;
 import com.SocialPairly_Workflow_Manager.dto.AdminRefundDetailDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminStatsDto;
 import com.SocialPairly_Workflow_Manager.dto.QuestionRequest;
 import com.SocialPairly_Workflow_Manager.dto.UserDto;
 import com.SocialPairly_Workflow_Manager.entity.Question;
 import com.SocialPairly_Workflow_Manager.entity.QuestionType;
+import com.SocialPairly_Workflow_Manager.entity.User;
 import com.SocialPairly_Workflow_Manager.service.AdminService;
+import com.SocialPairly_Workflow_Manager.service.CurrentUserService;
 import com.SocialPairly_Workflow_Manager.service.IdentityOnboardingService;
 import com.SocialPairly_Workflow_Manager.service.PlanUpgradeService;
 import com.SocialPairly_Workflow_Manager.service.QuestionService;
@@ -34,6 +38,7 @@ class AdminControllerTest {
     @Mock private RefundService refundService;
     @Mock private PlanUpgradeService planUpgradeService;
     @Mock private IdentityOnboardingService identityOnboardingService;
+    @Mock private CurrentUserService currentUserService;
 
     private AdminController controller;
 
@@ -41,7 +46,7 @@ class AdminControllerTest {
     void setUp() {
         controller = new AdminController(
                 adminService, questionService, subscriptionService, refundService, planUpgradeService,
-                identityOnboardingService);
+                identityOnboardingService, currentUserService);
     }
 
     @Test
@@ -58,10 +63,35 @@ class AdminControllerTest {
     }
 
     @Test
+    void nudgeIncompleteProfileDelegates() {
+        User admin = new User();
+        admin.setId(1L);
+        when(currentUserService.getCurrentUser()).thenReturn(admin);
+        when(adminService.nudgeIncompleteProfile(42L, "Please finish signup", admin))
+                .thenReturn("Profile completion reminder sent to member@example.com");
+
+        var response = controller.nudgeIncompleteProfile(42L, new AdminProfileNudgeRequest("Please finish signup"));
+
+        verify(adminService).nudgeIncompleteProfile(42L, "Please finish signup", admin);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("Profile completion reminder sent to member@example.com", response.getBody().get("message"));
+    }
+
+    @Test
     void getIdentityDocumentsDelegates() {
         when(identityOnboardingService.listIdentityDocumentsForAdmin()).thenReturn(List.of());
         assertNotNull(controller.getIdentityDocuments().getBody());
         verify(identityOnboardingService).listIdentityDocumentsForAdmin();
+    }
+
+    @Test
+    void deleteIdentityDocumentDelegates() {
+        User admin = new User();
+        admin.setId(1L);
+        when(currentUserService.getCurrentUser()).thenReturn(admin);
+        var response = controller.deleteIdentityDocument(44L, new AdminIdentityDocumentTakedownRequest("Fake ID"));
+        verify(identityOnboardingService).adminDeleteIdentityDocument(44L, "Fake ID", admin);
+        assertEquals("Identity document removed", response.getBody().get("message"));
     }
 
     @Test

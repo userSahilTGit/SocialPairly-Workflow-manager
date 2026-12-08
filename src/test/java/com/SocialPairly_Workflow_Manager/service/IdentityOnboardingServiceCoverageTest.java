@@ -1162,6 +1162,43 @@ class IdentityOnboardingServiceCoverageTest {
         }
 
         @Test
+        void maxAgeRejects() {
+            stubAcceptedConsent();
+            IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE + 1), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+            assertTrue(ex.getMessage().contains(String.valueOf(IdentityOnboardingService.MAX_AGE)));
+        }
+
+        @Test
+        void centuriesOldDobRejects() {
+            stubAcceptedConsent();
+            IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(300), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+        }
+
+        @Test
+        void exactMaxAgeAccepted() {
+            stubAcceptedConsent();
+            LocalDate dob = LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE);
+            IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    dob, null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            assertDoesNotThrow(() -> service.saveIdentity(user, req));
+            assertTrue(user.is18OrOlder());
+            assertEquals(dob, profile.getDateOfBirth());
+        }
+
+        @Test
         void saveLaterWithAllSections() {
             stubAcceptedConsent();
             CurrentResidenceDto residence = new CurrentResidenceDto(
@@ -1727,12 +1764,23 @@ class IdentityOnboardingServiceCoverageTest {
 
         @Test
         void invalidPronounsRejects() {
+            // Free-text Self-describe pronouns are allowed; reject values that break the pattern.
+            IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    null, "Bad!!!Pronouns", null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+        }
+
+        @Test
+        void customSelfDescribePronounAccepted() {
             IdentityBackgroundRequest req = new IdentityBackgroundRequest(
                     "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
                     null, "Xe/Xem", null, null,
                     null, null, null, null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
-            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+            assertDoesNotThrow(() -> service.saveIdentity(user, req));
         }
 
         @Test

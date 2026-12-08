@@ -672,6 +672,22 @@ class IdentityOnboardingServiceBranchCoverageTest {
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
             assertThrows(BadRequestException.class, () -> service.saveIdentity(user, future));
 
+            IdentityBackgroundRequest tooOld = new IdentityBackgroundRequest(
+                    "SAVE_LATER", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE + 1), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            BadRequestException maxAgeEx = assertThrows(BadRequestException.class,
+                    () -> service.saveIdentity(user, tooOld));
+            assertTrue(maxAgeEx.getMessage().contains(String.valueOf(IdentityOnboardingService.MAX_AGE)));
+
+            IdentityBackgroundRequest centuriesOld = new IdentityBackgroundRequest(
+                    "CONTINUE", null, "Ada", null, "Lovelace", null, null,
+                    LocalDate.now().minusYears(300), null, null, null,
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+            assertThrows(BadRequestException.class, () -> service.saveIdentity(user, centuriesOld));
+
             IdentityBackgroundRequest missingName = new IdentityBackgroundRequest(
                     "CONTINUE", null, null, null, null, null, null,
                     LocalDate.of(1990, 1, 1), null, null, null,

@@ -8,6 +8,8 @@ import com.SocialPairly_Workflow_Manager.entity.Question;
 import com.SocialPairly_Workflow_Manager.entity.QuestionType;
 import com.SocialPairly_Workflow_Manager.entity.Role;
 import com.SocialPairly_Workflow_Manager.entity.User;
+import com.SocialPairly_Workflow_Manager.exception.BadRequestException;
+import com.SocialPairly_Workflow_Manager.exception.ResourceNotFoundException;
 import com.SocialPairly_Workflow_Manager.repository.PaymentRepository;
 import com.SocialPairly_Workflow_Manager.repository.QuestionRepository;
 import com.SocialPairly_Workflow_Manager.repository.SubscriptionRepository;
@@ -38,19 +40,22 @@ public class AdminService {
     private final SubscriptionRepository subscriptionRepository;
     private final PaymentRepository paymentRepository;
     private final EmployeeAccessService employeeAccessService;
+    private final EmailService emailService;
 
     public AdminService(UserRepository userRepository,
                         QuestionRepository questionRepository,
                         UserAnswerRepository answerRepository,
                         SubscriptionRepository subscriptionRepository,
                         PaymentRepository paymentRepository,
-                        EmployeeAccessService employeeAccessService) {
+                        EmployeeAccessService employeeAccessService,
+                        EmailService emailService) {
         this.userRepository = userRepository;
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.paymentRepository = paymentRepository;
         this.employeeAccessService = employeeAccessService;
+        this.emailService = emailService;
     }
 
     public List<UserDto> listUsers() {
@@ -62,6 +67,36 @@ public class AdminService {
                 .map(user -> employeeAccessService.enrich(
                         UserDto.from(user, subscribedUserIds.contains(user.getId()))))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Email an incomplete-profile member asking them to finish registration.
+     *
+     * @return confirmation message for the admin UI
+     */
+    public String nudgeIncompleteProfile(Long userId, String message, User adminActor) {
+        if (userId == null) {
+            throw new BadRequestException("user id is required");
+        }
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (target.isProfileCompleted()) {
+            throw new BadRequestException("Profile is already complete — no nudge needed");
+        }
+        if (target.getEmail() == null || target.getEmail().isBlank() || !target.getEmail().contains("@")) {
+            throw new BadRequestException("User does not have a valid email address to contact");
+        }
+
+        String note = message == null ? "" : message.trim();
+        if (note.length() > 1000) {
+            throw new BadRequestException("Message must be at most 1000 characters");
+        }
+
+        Long adminId = adminActor != null ? adminActor.getId() : null;
+        log.info("Admin userId={} nudging incomplete profile for userId={}", adminId, userId);
+        emailService.sendProfileCompletionNudgeEmail(target, note.isEmpty() ? null : note);
+        return "Profile completion reminder sent to " + target.getEmail();
     }
 
     public List<AdminPaymentDto> listPayments() {

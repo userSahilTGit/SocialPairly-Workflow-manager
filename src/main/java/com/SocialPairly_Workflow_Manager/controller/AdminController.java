@@ -1,9 +1,11 @@
 package com.SocialPairly_Workflow_Manager.controller;
 
+import com.SocialPairly_Workflow_Manager.dto.AdminIdentityDocumentTakedownRequest;
 import com.SocialPairly_Workflow_Manager.dto.AdminIdentityDocumentUserDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminPaymentDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminPlanUpgradeDetailDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminPlanUpgradeListDto;
+import com.SocialPairly_Workflow_Manager.dto.AdminProfileNudgeRequest;
 import com.SocialPairly_Workflow_Manager.dto.AdminRefundDetailDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminRefundListDto;
 import com.SocialPairly_Workflow_Manager.dto.AdminStatsDto;
@@ -11,7 +13,9 @@ import com.SocialPairly_Workflow_Manager.dto.AdminSubscriptionDto;
 import com.SocialPairly_Workflow_Manager.dto.QuestionRequest;
 import com.SocialPairly_Workflow_Manager.dto.UserDto;
 import com.SocialPairly_Workflow_Manager.entity.Question;
+import com.SocialPairly_Workflow_Manager.entity.User;
 import com.SocialPairly_Workflow_Manager.service.AdminService;
+import com.SocialPairly_Workflow_Manager.service.CurrentUserService;
 import com.SocialPairly_Workflow_Manager.service.IdentityOnboardingService;
 import com.SocialPairly_Workflow_Manager.service.PlanUpgradeService;
 import com.SocialPairly_Workflow_Manager.service.QuestionService;
@@ -37,19 +41,22 @@ public class AdminController {
     private final RefundService refundService;
     private final PlanUpgradeService planUpgradeService;
     private final IdentityOnboardingService identityOnboardingService;
+    private final CurrentUserService currentUserService;
 
     public AdminController(AdminService adminService,
                             QuestionService questionService,
                             SubscriptionService subscriptionService,
                             RefundService refundService,
                             PlanUpgradeService planUpgradeService,
-                            IdentityOnboardingService identityOnboardingService) {
+                            IdentityOnboardingService identityOnboardingService,
+                            CurrentUserService currentUserService) {
         this.adminService = adminService;
         this.questionService = questionService;
         this.subscriptionService = subscriptionService;
         this.refundService = refundService;
         this.planUpgradeService = planUpgradeService;
         this.identityOnboardingService = identityOnboardingService;
+        this.currentUserService = currentUserService;
     }
 
     @GetMapping("/stats")
@@ -63,11 +70,36 @@ public class AdminController {
         return ResponseEntity.ok(adminService.listUsers());
     }
 
+    /** Email incomplete-profile members to finish registration. */
+    @PostMapping("/users/{userId}/nudge-profile")
+    public ResponseEntity<Map<String, String>> nudgeIncompleteProfile(
+            @PathVariable Long userId,
+            @RequestBody(required = false) @Valid AdminProfileNudgeRequest request
+    ) {
+        User admin = currentUserService.getCurrentUser();
+        String message = request != null ? request.message() : null;
+        log.info("Admin profile nudge requested for userId={} by userId={}", userId, admin.getId());
+        String result = adminService.nudgeIncompleteProfile(userId, message, admin);
+        return ResponseEntity.ok(Map.of("message", result));
+    }
+
     /** Government ID uploads (DL / State ID / Passport) grouped by user — ADO #1560. */
     @GetMapping("/identity-documents")
     public ResponseEntity<List<AdminIdentityDocumentUserDto>> getIdentityDocuments() {
         log.info("Admin identity documents list requested");
         return ResponseEntity.ok(identityOnboardingService.listIdentityDocumentsForAdmin());
+    }
+
+    /** Remove a fake/mistaken government ID image (admin takedown). */
+    @DeleteMapping("/identity-documents/{documentId}")
+    public ResponseEntity<Map<String, String>> deleteIdentityDocument(
+            @PathVariable Long documentId,
+            @Valid @RequestBody AdminIdentityDocumentTakedownRequest request
+    ) {
+        User admin = currentUserService.getCurrentUser();
+        log.info("Admin identity document takedown requested documentId={} by userId={}", documentId, admin.getId());
+        identityOnboardingService.adminDeleteIdentityDocument(documentId, request.reason(), admin);
+        return ResponseEntity.ok(Map.of("message", "Identity document removed"));
     }
 
     @GetMapping("/payments")

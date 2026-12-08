@@ -144,6 +144,47 @@ class IdentityOnboardingServiceTest {
     }
 
     @Test
+    void continueRejectsDobBeyondMaxAge() {
+        IdentityBackgroundRequest req = baseRequest(
+                IdentityOnboardingService.ACTION_CONTINUE,
+                LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE + 1)
+        );
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+        assertTrue(ex.getMessage().contains(String.valueOf(IdentityOnboardingService.MAX_AGE)));
+    }
+
+    @Test
+    void continueRejectsDobThreeHundredYearsAgo() {
+        IdentityBackgroundRequest req = baseRequest(
+                IdentityOnboardingService.ACTION_CONTINUE,
+                LocalDate.now().minusYears(300)
+        );
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> service.saveIdentity(user, req));
+        assertEquals(
+                "Date of birth cannot be more than " + IdentityOnboardingService.MAX_AGE + " years ago",
+                ex.getMessage());
+    }
+
+    @Test
+    void continueAcceptsExactMaxAgeDob() {
+        LocalDate dob = LocalDate.now().minusYears(IdentityOnboardingService.MAX_AGE);
+        IdentityBackgroundRequest req = baseRequest(IdentityOnboardingService.ACTION_CONTINUE, dob);
+        var res = service.saveIdentity(user, req);
+        assertTrue(res.identityPage1Complete());
+        assertTrue(user.is18OrOlder());
+        assertEquals(dob, profile.getDateOfBirth());
+    }
+
+    @Test
+    void continueAcceptsExactMinAgeDob() {
+        LocalDate dob = LocalDate.now().minusYears(IdentityOnboardingService.MIN_AGE);
+        IdentityBackgroundRequest req = baseRequest(IdentityOnboardingService.ACTION_CONTINUE, dob);
+        var res = service.saveIdentity(user, req);
+        assertTrue(res.identityPage1Complete());
+        assertTrue(user.is18OrOlder());
+    }
+
+    @Test
     void continueAcceptsLeapYearDobAndMarksComplete() {
         IdentityBackgroundRequest req = baseRequest(
                 IdentityOnboardingService.ACTION_CONTINUE,
@@ -257,6 +298,38 @@ class IdentityOnboardingServiceTest {
                 null, null, null, null,
                 null, primaryPhone, secondaryPhone, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    private static IdentityBackgroundRequest pronounsRequest(String pronouns) {
+        return new IdentityBackgroundRequest(
+                IdentityOnboardingService.ACTION_SAVE_LATER,
+                null, "Ada", null, "Lovelace", null, null,
+                null, pronouns, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void pronounsAcceptPresetAndCustomSelfDescribeText() {
+        service.saveIdentity(user, pronounsRequest("They/Them"));
+        assertEquals("They/Them", profile.getPronouns());
+
+        service.saveIdentity(user, pronounsRequest("Xe/Xem"));
+        assertEquals("Xe/Xem", profile.getPronouns());
+
+        // Legacy rows that stored the sentinel itself remain valid.
+        service.saveIdentity(user, pronounsRequest("Self-describe"));
+        assertEquals("Self-describe", profile.getPronouns());
+    }
+
+    @Test
+    void pronounsRejectInvalidCustomText() {
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, pronounsRequest("!!!")));
+        assertTrue(ex.getMessage().toLowerCase().contains("pronouns"), ex.getMessage());
+
+        assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, pronounsRequest("x".repeat(41))));
     }
 
     @Test
@@ -552,11 +625,42 @@ class IdentityOnboardingServiceTest {
         assertEquals(1, grouped.size());
         assertEquals(38L, grouped.get(0).userId());
         assertEquals("Doc Tester", grouped.get(0).displayName());
+        assertEquals("doc@example.com", grouped.get(0).email());
         assertEquals("DRIVER_LICENSE", grouped.get(0).idDocumentType());
         assertTrue(grouped.get(0).idDocumentNumberMasked().endsWith("4567"));
         assertEquals(2, grouped.get(0).documents().size());
         assertTrue(grouped.get(0).documents().get(0).streamUrl().contains("/documents/3/stream")
                 || grouped.get(0).documents().get(1).streamUrl().contains("/documents/3/stream"));
+    }
+
+    @Test
+    void adminDeleteIdentityDocumentClearsPointersAndDeletesBlob() {
+        User owner = new User();
+        owner.setId(40L);
+        owner.setRole(Role.USER);
+        User admin = new User();
+        admin.setId(1L);
+        admin.setRole(Role.ADMIN);
+
+        UserIdentityCompliance compliance = new UserIdentityCompliance();
+        compliance.setId(11L);
+        compliance.setUser(owner);
+        compliance.setIdFrontBlobId(3L);
+        compliance.setDocumentsMeta("[{\"id\":3,\"docPurpose\":\"DL_FRONT\"}]");
+
+        UserIdentityComplianceBlob front = new UserIdentityComplianceBlob();
+        front.setId(3L);
+        front.setDocPurpose("DL_FRONT");
+        front.setCompliance(compliance);
+
+        when(blobRepository.findById(3L)).thenReturn(Optional.of(front));
+        when(complianceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.adminDeleteIdentityDocument(3L, "Mistaken upload", admin);
+
+        verify(blobRepository).delete(front);
+        assertNull(compliance.getIdFrontBlobId());
+        verify(complianceRepository, atLeastOnce()).save(compliance);
     }
 
     @Test
