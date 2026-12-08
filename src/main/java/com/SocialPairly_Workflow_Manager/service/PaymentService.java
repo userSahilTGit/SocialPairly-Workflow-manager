@@ -22,11 +22,15 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 @Service
 public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
+    private static final Pattern CHECKOUT_EMAIL_PATTERN =
+            Pattern.compile("^[a-z0-9._%+'-]+@[a-z0-9.-]+\\.[a-z]{2,}$");
 
     private final CurrentUserService currentUserService;
     private final PlanRepository planRepository;
@@ -130,12 +134,20 @@ public class PaymentService {
         SessionCreateParams.Builder paramsBuilder =
                 SessionCreateParams.builder()
                         .setMode(SessionCreateParams.Mode.PAYMENT)
-                        .setCustomerEmail(user.getEmail())
                         .setSuccessUrl(frontendUrl + "/subscriptions?payment=success&session_id={CHECKOUT_SESSION_ID}")
                         .setCancelUrl(frontendUrl + "/subscriptions?payment=cancelled")
                         .putMetadata("userId", user.getId().toString())
                         .putMetadata("planId", plan.getId().toString())
                         .addLineItem(lineItem);
+
+        // Stripe locks a prefilled customer_email, so a stray space or invisible character from the stored
+        // value (often copied in by browser autofill) makes Checkout reject an otherwise valid address.
+        String checkoutEmail = normalizeCheckoutEmail(user.getEmail());
+        if (checkoutEmail != null) {
+            paramsBuilder.setCustomerEmail(checkoutEmail);
+        } else {
+            log.warn("Skipping Stripe customer_email prefill for userId={} because the stored email is not valid", user.getId());
+        }
 
         if (upgradeRequestId != null) {
             paymentIntentBuilder
@@ -183,5 +195,14 @@ public class PaymentService {
                 .multiply(BigDecimal.valueOf(100))
                 .setScale(0, RoundingMode.HALF_UP)
                 .longValue();
+    }
+
+    /** Trimmed, lower-cased email without whitespace / zero-width characters, or null if still invalid. */
+    static String normalizeCheckoutEmail(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String cleaned = raw.replaceAll("[\\s\\u200B-\\u200D\\uFEFF\\u00A0]", "").toLowerCase(Locale.ROOT);
+        return CHECKOUT_EMAIL_PATTERN.matcher(cleaned).matches() ? cleaned : null;
     }
 }

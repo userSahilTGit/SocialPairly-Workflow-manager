@@ -1,5 +1,6 @@
 package com.SocialPairly_Workflow_Manager.service;
 
+import com.SocialPairly_Workflow_Manager.entity.EnrollmentType;
 import com.SocialPairly_Workflow_Manager.entity.EventDetail;
 import com.SocialPairly_Workflow_Manager.entity.Payment;
 import com.SocialPairly_Workflow_Manager.entity.ReactionType;
@@ -289,24 +290,36 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = baseUrl() + "/";
+        String dashboardUrl = eventInviteUrl(event);
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
+        int tokenCost = event.getTokenCost() != null ? Math.max(0, event.getTokenCost()) : 0;
+        boolean openEvent = event.getEnrollmentType() == EnrollmentType.OPEN;
 
-        String eventDetails = EmailTemplateBuilder.infoBox("Event Details", List.of(
+        List<String> detailLines = new ArrayList<>(List.of(
                 "Event: " + event.getTitle(),
                 "Date & Time: " + eventDateTime,
                 "Location: " + locationLine,
                 "Event Code: " + event.getEventCode()
         ));
+        if (tokenCost > 0) {
+            detailLines.add((openEvent ? "Tokens to book a slot: " : "Tokens to accept the invitation: ") + tokenCost);
+        }
+        String eventDetails = EmailTemplateBuilder.infoBox("Event Details", detailLines);
+
+        String nextSteps = openEvent
+                ? "Log in to your Home dashboard to complete any unlock steps, book your slot, and view your VIP pass. "
+                        + "This email goes to all eligible members in range — paid and unpaid."
+                : "Log in to your Home dashboard to review the invitation and accept or decline it."
+                        + (tokenCost > 0
+                        ? " Accepting needs " + tokenCost + " tokens in your wallet. If you are short, you can get more tokens from the Subscriptions page before accepting."
+                        : "");
 
         String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
                 + EmailTemplateBuilder.paragraph(
                 "You're invited to an upcoming SocialPairly event: " + event.getTitle() + "!")
                 + eventDetails
-                + EmailTemplateBuilder.paragraph(
-                "Log in to your Home dashboard to complete any unlock steps, book your slot, and view your VIP pass. "
-                        + "This email goes to all eligible members in range — paid and unpaid.")
+                + EmailTemplateBuilder.paragraph(nextSteps)
                 + EmailTemplateBuilder.button("Open Home Dashboard", dashboardUrl)
                 + EmailTemplateBuilder.paragraph("Best regards,")
                 + EmailTemplateBuilder.paragraph("The " + appName + " Team");
@@ -325,7 +338,7 @@ public class EmailService {
         }
 
         String userName = formatUserName(user);
-        String dashboardUrl = baseUrl() + "/";
+        String dashboardUrl = eventInviteUrl(event);
         String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
         String locationLine = event.getVenueName() + ", " + event.getLocation();
 
@@ -421,6 +434,60 @@ public class EmailService {
                 "Someone noticed you on " + event.getTitle() + "! 👀",
                 EmailTemplateBuilder.build(appName, supportEmail, body)
         );
+    }
+
+    @Async
+    public void sendEventRemovalEmail(User user, EventDetail event, int refundedTokens, int newBalance) {
+        if (!hasValidEmail(user)) {
+            return;
+        }
+
+        String userName = formatUserName(user);
+        String homeUrl = baseUrl() + "/";
+        String eventDateTime = event.getEventDate().atTime(event.getEventTime()).format(EVENT_DATETIME_FORMAT);
+
+        String eventDetails = EmailTemplateBuilder.infoBox("Event Details", List.of(
+                "Event: " + event.getTitle(),
+                "Date & Time: " + eventDateTime,
+                "Location: " + event.getVenueName() + ", " + event.getLocation(),
+                "Event Code: " + event.getEventCode()
+        ));
+
+        String refundSection = refundedTokens > 0
+                ? EmailTemplateBuilder.highlightBox(
+                "<p style=\"margin:0 0 8px;font-size:14px;font-weight:600;color:#059669;\">Your tokens have been refunded</p>"
+                        + "<p style=\"margin:0;font-size:14px;color:#374151;\">Your " + refundedTokens + " token"
+                        + (refundedTokens == 1 ? "" : "s")
+                        + " for this event have been refunded to your account. Your new token balance is "
+                        + newBalance + ".</p>")
+                : EmailTemplateBuilder.paragraph("No tokens were spent on this event, so there is nothing to refund.");
+
+        String body = EmailTemplateBuilder.paragraph("Hi " + userName + ",")
+                + EmailTemplateBuilder.paragraph(
+                "This is to let you know that the SocialPairly team has removed you from the event "
+                        + event.getTitle() + ".")
+                + eventDetails
+                + refundSection
+                + EmailTemplateBuilder.paragraph(
+                "You can keep exploring other events and invitations from your Home page.")
+                + EmailTemplateBuilder.button("Go to SocialPairly Home", homeUrl)
+                + EmailTemplateBuilder.paragraph(
+                "If you think this was a mistake, reply to this email and our team will help.")
+                + EmailTemplateBuilder.paragraph("Best regards,")
+                + EmailTemplateBuilder.paragraph("The " + appName + " Team");
+
+        sendHtmlEmail(
+                user.getEmail(),
+                refundedTokens > 0
+                        ? "You were removed from " + event.getTitle() + " — your tokens have been refunded"
+                        : "You were removed from " + event.getTitle(),
+                EmailTemplateBuilder.build(appName, supportEmail, body)
+        );
+    }
+
+    /** Home opens the invitation (pending) or the event workspace (accepted) for {@code ?invite=}. */
+    private String eventInviteUrl(EventDetail event) {
+        return baseUrl() + "/?invite=" + event.getId();
     }
 
     @Async

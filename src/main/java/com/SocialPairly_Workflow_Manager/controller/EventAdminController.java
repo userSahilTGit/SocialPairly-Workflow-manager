@@ -88,12 +88,31 @@ public class EventAdminController {
             @RequestParam(required = false) String location,
             @RequestParam(required = false) String profession,
             @RequestParam(required = false) String educationLevel,
-            @RequestParam(required = false) String maritalStatus
+            @RequestParam(required = false) String maritalStatus,
+            @RequestParam(required = false) String subscription
     ) {
         return ResponseEntity.ok(eventCandidateService.searchCandidates(
                 query, verifiedOnly, gender, religion, minAge, maxAge,
-                location, profession, educationLevel, maritalStatus
+                location, profession, educationLevel, maritalStatus, subscription
         ));
+    }
+
+    @DeleteMapping("/{eventId}/participants/{userId}")
+    public ResponseEntity<EventDetailDto> removeParticipant(
+            @PathVariable Long eventId,
+            @PathVariable Long userId
+    ) {
+        log.info("Admin removing participant eventId={} userId={}", eventId, userId);
+        return ResponseEntity.ok(eventService.removeParticipant(eventId, userId));
+    }
+
+    @PostMapping("/{eventId}/participants/{userId}/remind")
+    public ResponseEntity<EventParticipantDto> remindParticipant(
+            @PathVariable Long eventId,
+            @PathVariable Long userId
+    ) {
+        log.info("Admin reminding participant eventId={} userId={}", eventId, userId);
+        return ResponseEntity.ok(eventService.remindParticipant(eventId, userId));
     }
 
     @PostMapping("/{eventId}/participants/{userId}/verify")
