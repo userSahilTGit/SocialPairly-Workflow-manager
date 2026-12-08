@@ -927,11 +927,17 @@ class Final96PercentBranchCoverageTest {
                 new CurrentResidenceDto("1 St", null, null, "Austin", "TX", "78701", "US", "   ", 1, 2020, null, "YES", 25,
                         List.of(new PreferredFutureLocationDto("Texas", List.of("   ", "Austin")))));
 
-        // applyPreviousAddresses branches
-        PreviousAddressDto pa = new PreviousAddressDto(null, "1 St", null, null, "Austin", "TX", "US", "78701", "   ", 1, 2018, 12, 2019, null);
+        // applyPreviousAddresses branches (must differ from current residence set above)
+        PreviousAddressDto pa = new PreviousAddressDto(null, "99 Oak Ave", null, null, "Dallas", "TX", "US", "75201", "   ", 1, 2018, 12, 2019, null);
         ReflectionTestUtils.invokeMethod(idSvc, "applyPreviousAddresses", idU, List.of(pa));
         assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(idSvc, "applyPreviousAddresses", idU,
                 Collections.nCopies(11, pa)));
+        PreviousAddressDto sameAsCurrent = new PreviousAddressDto(
+                null, "1 St", null, null, "Austin", "TX", "US", "78701", "RENT", 1, 2015, 12, 2017, null);
+        assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(idSvc, "applyPreviousAddresses", idU,
+                List.of(sameAsCurrent)));
+        assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(idSvc, "applyPreviousAddresses", idU,
+                List.of(pa, pa)));
 
         // applyRelationship & applyFamily branches
         idLife.setHasChildren("YES");
