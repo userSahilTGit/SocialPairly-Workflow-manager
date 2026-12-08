@@ -16,10 +16,13 @@ import com.SocialPairly_Workflow_Manager.util.PhoneNumberNormalizer;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import com.SocialPairly_Workflow_Manager.util.LogMasker;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -34,6 +37,8 @@ import java.util.stream.Stream;
 @Service
 public class IdentityOnboardingService {
 
+    private static final Logger log = LoggerFactory.getLogger(IdentityOnboardingService.class);
+
     public static final String ACTION_SAVE_LATER = "SAVE_LATER";
     public static final String ACTION_CONTINUE = "CONTINUE";
     public static final int MIN_AGE = 18;
@@ -44,6 +49,10 @@ public class IdentityOnboardingService {
     private static final int MAX_CONSENT_EVENTS = 20;
     private static final int MAX_DOCUMENT_META = 50;
     private static final int MAX_PREVIOUS_ADDRESSES = 10;
+    private static final int MAX_EDUCATIONS = 7;
+    /** Exact years allowed (0–15). 16 means “15+ years”. */
+    private static final int YEARS_IN_PROFESSION_MAX = 15;
+    private static final int YEARS_IN_PROFESSION_PLUS = 16;
     /** ADO #1547 — event travel radius upper bound (miles). */
     private static final int MAX_EVENT_TRAVEL_RADIUS_MILES = 100;
     /** ADO #1555 — own + adopted children combined. */
@@ -164,6 +173,8 @@ public class IdentityOnboardingService {
     public IdentityBackgroundResponse saveIdentity(User user, IdentityBackgroundRequest request) {
         String action = request.action() == null ? "" : request.action().trim().toUpperCase(Locale.ROOT);
         if (!ACTION_SAVE_LATER.equals(action) && !ACTION_CONTINUE.equals(action)) {
+            log.warn("Identity save rejected for userId={}: invalid action={}",
+                    user != null ? user.getId() : null, request.action());
             throw new BadRequestException("action must be SAVE_LATER or CONTINUE");
         }
 
@@ -171,68 +182,84 @@ public class IdentityOnboardingService {
         // Phase 2: call requireBackgroundConsent(user) here when screening ships.
         // Background screening consent deferred to Phase 2 (#1561) — no longer required on save.
 
+        log.info("Identity save started userId={} action={} contact={}",
+                user != null ? user.getId() : null,
+                action,
+                LogMasker.identifier(user != null ? user.getEmail() : null));
         boolean strict = ACTION_CONTINUE.equals(action);
-        validateAndApply(user, request, strict);
+        try {
+            validateAndApply(user, request, strict);
 
-        UserProfile profile = ensureProfile(user);
-        applyProfileFields(profile, request, strict);
-        applySsn(user, request.ssn());
-        applyIdDocument(user, request.idDocumentType(), request.idDocumentNumber());
+            UserProfile profile = ensureProfile(user);
+            applyProfileFields(profile, request, strict);
+            applySsn(user, request.ssn());
+            applyIdDocument(user, request.idDocumentType(), request.idDocumentNumber());
 
-        if (request.currentResidence() != null) {
-            applyCurrentResidence(user, profile, request.currentResidence());
-        }
-        if (request.previousAddresses() != null) {
-            applyPreviousAddresses(user, request.previousAddresses());
-        }
-        if (request.nationality() != null) {
-            applyNationality(user, request.nationality());
-        }
-        if (request.immigration() != null) {
-            applyImmigration(user, request.immigration());
-        }
-        if (request.relationship() != null) {
-            applyRelationship(user, request.relationship());
-        }
-        if (request.family() != null) {
-            applyFamily(user, request.family());
-        }
-        if (request.educations() != null) {
-            applyEducations(profile, request.educations(), profile.getDateOfBirth());
-        }
-        if (request.career() != null) {
-            applyCareer(user, profile, request.career());
-        }
-        if (request.financial() != null) {
-            applyFinancial(user, request.financial());
-        }
-        if (request.safety() != null) {
-            applySafety(user, request.safety());
-        }
-        if (request.civilJudgment() != null) {
-            applyCivilJudgment(user, request.civilJudgment());
-        }
-        if (request.incomeRangeSharePreference() != null) {
-            String pref = request.incomeRangeSharePreference().trim().toUpperCase(Locale.ROOT);
-            validateAllowlistEnum("incomeRangeSharePreference", pref, IdentityReferenceEnums.SHARE_PREFERENCES);
-            profile.setIncomeRangeSharePreference(pref);
-        }
+            if (request.currentResidence() != null) {
+                applyCurrentResidence(user, profile, request.currentResidence());
+            }
+            if (request.previousAddresses() != null) {
+                applyPreviousAddresses(user, request.previousAddresses());
+            }
+            if (request.nationality() != null) {
+                applyNationality(user, request.nationality());
+            }
+            if (request.immigration() != null) {
+                applyImmigration(user, request.immigration());
+            }
+            if (request.relationship() != null) {
+                applyRelationship(user, request.relationship());
+            }
+            if (request.family() != null) {
+                applyFamily(user, request.family());
+            }
+            if (request.educations() != null) {
+                applyEducations(profile, request.educations(), profile.getDateOfBirth());
+            }
+            if (request.career() != null) {
+                applyCareer(user, profile, request.career());
+            }
+            if (request.financial() != null) {
+                applyFinancial(user, request.financial());
+            }
+            if (request.safety() != null) {
+                applySafety(user, request.safety());
+            }
+            if (request.civilJudgment() != null) {
+                applyCivilJudgment(user, request.civilJudgment());
+            }
+            if (request.incomeRangeSharePreference() != null) {
+                String pref = request.incomeRangeSharePreference().trim().toUpperCase(Locale.ROOT);
+                validateAllowlistEnum("incomeRangeSharePreference", pref, IdentityReferenceEnums.SHARE_PREFERENCES);
+                profile.setIncomeRangeSharePreference(pref);
+            }
 
-        if (strict) {
-            requireContinueSections(user);
-            profile.setOnboardingStep(OnboardingSteps.IDENTITY_COMPLETED);
-            profile.setIdentityPage1CompletedAt(LocalDateTime.now());
-            profile.setOnboardingStep(OnboardingSteps.PERSONALITY_IN_PROGRESS);
-        } else if (!OnboardingSteps.isIdentityPage1Complete(
-                profile.getOnboardingStep(), profile.getIdentityPage1CompletedAt())) {
-            profile.setOnboardingStep(OnboardingSteps.IDENTITY_IN_PROGRESS);
+            if (strict) {
+                requireContinueSections(user);
+                profile.setOnboardingStep(OnboardingSteps.IDENTITY_COMPLETED);
+                profile.setIdentityPage1CompletedAt(LocalDateTime.now());
+                profile.setOnboardingStep(OnboardingSteps.PERSONALITY_IN_PROGRESS);
+            } else if (!OnboardingSteps.isIdentityPage1Complete(
+                    profile.getOnboardingStep(), profile.getIdentityPage1CompletedAt())) {
+                profile.setOnboardingStep(OnboardingSteps.IDENTITY_IN_PROGRESS);
+            }
+
+            userRepository.save(user);
+            profileRepository.save(profile);
+            writeAudit(user, "IDENTITY_SAVE", action);
+
+            log.info("Identity save completed userId={} action={} onboardingStep={}",
+                    user.getId(), action, profile.getOnboardingStep());
+            return toResponse(user, profile);
+        } catch (BadRequestException | UnprocessableEntityException ex) {
+            log.warn("Identity save rejected userId={} action={} reason={}",
+                    user != null ? user.getId() : null, action, ex.getMessage());
+            throw ex;
+        } catch (RuntimeException ex) {
+            log.error("Identity save failed unexpectedly userId={} action={}",
+                    user != null ? user.getId() : null, action, ex);
+            throw ex;
         }
-
-        userRepository.save(user);
-        profileRepository.save(profile);
-        writeAudit(user, "IDENTITY_SAVE", action);
-
-        return toResponse(user, profile);
     }
 
     @Transactional
@@ -833,34 +860,41 @@ public class IdentityOnboardingService {
         }
         background.setEventTravelRadiusMiles(dto.eventTravelRadiusMiles());
 
-        validatePreferredFutureLocations(dto.preferredFutureLocations());
+        boolean relocateNo = background.getWillingToRelocate() != null
+                && "NO".equalsIgnoreCase(background.getWillingToRelocate());
+        if (relocateNo) {
+            log.debug("Clearing preferred future locations because willingToRelocate=NO userId={}", user.getId());
+            background.setPreferredRelocateLocations(writeJson(List.of()));
+        } else {
+            validatePreferredFutureLocations(dto.preferredFutureLocations());
 
-        List<Map<String, Object>> preferred = new ArrayList<>();
-        if (dto.preferredFutureLocations() != null) {
-            for (PreferredFutureLocationDto group : dto.preferredFutureLocations()) {
-                String state = trimToNull(group.state());
-                if (state == null) {
-                    continue;
-                }
-                List<String> cities = new ArrayList<>();
-                if (group.cities() != null) {
-                    for (String city : group.cities()) {
-                        String trimmedCity = trimToNull(city);
-                        if (trimmedCity != null) {
-                            cities.add(trimmedCity);
+            List<Map<String, Object>> preferred = new ArrayList<>();
+            if (dto.preferredFutureLocations() != null) {
+                for (PreferredFutureLocationDto group : dto.preferredFutureLocations()) {
+                    String state = trimToNull(group.state());
+                    if (state == null) {
+                        continue;
+                    }
+                    List<String> cities = new ArrayList<>();
+                    if (group.cities() != null) {
+                        for (String city : group.cities()) {
+                            String trimmedCity = trimToNull(city);
+                            if (trimmedCity != null) {
+                                cities.add(trimmedCity);
+                            }
                         }
                     }
+                    if (cities.isEmpty()) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("state", state);
+                    row.put("cities", cities);
+                    preferred.add(row);
                 }
-                if (cities.isEmpty()) {
-                    continue;
-                }
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("state", state);
-                row.put("cities", cities);
-                preferred.add(row);
             }
+            background.setPreferredRelocateLocations(writeJson(preferred));
         }
-        background.setPreferredRelocateLocations(writeJson(preferred));
         backgroundRepository.save(background);
 
         profile.setLocationCity(background.getCity());
@@ -879,6 +913,22 @@ public class IdentityOnboardingService {
             throw new BadRequestException("A maximum of " + MAX_PREVIOUS_ADDRESSES
                     + " previous addresses is allowed");
         }
+        String currentFp = addressFingerprint(
+                background.getLine1(),
+                background.getLine2(),
+                background.getUnit(),
+                background.getCity(),
+                background.getStateRegion(),
+                background.getPostalCode(),
+                background.getCountryCode()
+        );
+        boolean currentHasIdentity = addressHasIdentity(
+                background.getLine1(),
+                background.getCity(),
+                background.getStateRegion(),
+                background.getPostalCode()
+        );
+        Set<String> seenPreviousFp = new HashSet<>();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (PreviousAddressDto dto : addresses) {
             validateMonth("fromMonth", dto.fromMonth());
@@ -891,14 +941,33 @@ public class IdentityOnboardingService {
                         IdentityReferenceEnums.RESIDENCE_TYPES);
             }
 
+            String line1 = trimToNull(dto.line1());
+            String line2 = trimToNull(dto.line2());
+            String unit = trimToNull(dto.unit());
+            String city = trimToNull(dto.city());
+            String stateRegion = trimToNull(dto.stateRegion());
+            String postalCode = trimToNull(dto.postalCode());
+            if (addressHasIdentity(line1, city, stateRegion, postalCode)) {
+                String fp = addressFingerprint(line1, line2, unit, city, stateRegion, postalCode, countryCode);
+                if (currentHasIdentity && fp.equals(currentFp)) {
+                    log.warn("Rejected previous address matching current residence for userId={}", user.getId());
+                    throw new BadRequestException(
+                            "Previous address cannot be the same as your current residence");
+                }
+                if (!seenPreviousFp.add(fp)) {
+                    log.warn("Rejected duplicate previous address for userId={}", user.getId());
+                    throw new BadRequestException("Duplicate previous addresses are not allowed");
+                }
+            }
+
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("line1", trimToNull(dto.line1()));
-            row.put("line2", trimToNull(dto.line2()));
-            row.put("unit", trimToNull(dto.unit()));
-            row.put("city", trimToNull(dto.city()));
-            row.put("stateRegion", trimToNull(dto.stateRegion()));
+            row.put("line1", line1);
+            row.put("line2", line2);
+            row.put("unit", unit);
+            row.put("city", city);
+            row.put("stateRegion", stateRegion);
             row.put("countryCode", countryCode);
-            row.put("postalCode", trimToNull(dto.postalCode()));
+            row.put("postalCode", postalCode);
             row.put("residenceType", dto.residenceType() == null || dto.residenceType().isBlank()
                     ? null
                     : dto.residenceType().trim().toUpperCase(Locale.ROOT));
@@ -1182,10 +1251,23 @@ public class IdentityOnboardingService {
         int currentYear = today.getYear();
         int currentMonthKey = currentYear * 12 + today.getMonthValue();
         Integer dobYear = dateOfBirth == null ? null : dateOfBirth.getYear();
+        int filledCount = 0;
+        Set<String> seenEducationFp = new HashSet<>();
         for (EducationDto dto : educations) {
             String institution = trimToNull(dto.institution());
             if (institution == null) {
                 continue;
+            }
+            filledCount++;
+            if (filledCount > MAX_EDUCATIONS) {
+                log.warn("Rejected education save: more than {} entries", MAX_EDUCATIONS);
+                throw new BadRequestException("A maximum of " + MAX_EDUCATIONS
+                        + " education entries is allowed");
+            }
+            String eduFp = educationFingerprint(dto, institution);
+            if (!seenEducationFp.add(eduFp)) {
+                log.warn("Rejected identical education entry institution={}", institution);
+                throw new BadRequestException("Identical education entries are not allowed");
             }
             if (dto.educationLevel() != null && !dto.educationLevel().isBlank()) {
                 validateAllowlistEnum("educationLevel", dto.educationLevel().trim().toUpperCase(Locale.ROOT),
@@ -1327,8 +1409,14 @@ public class IdentityOnboardingService {
         validateEmployerNameField(dto.employerName());
         validateCareerAlphanumericField("careerAmbitions", dto.careerAmbitions());
         validateEmploymentTypeField(dto.employmentType());
-        if (dto.yearsInProfession() != null && dto.yearsInProfession() < 0) {
-            throw new BadRequestException("yearsInProfession must be a non-negative number");
+        if (dto.yearsInProfession() != null) {
+            int years = dto.yearsInProfession();
+            if (years < 0 || years > YEARS_IN_PROFESSION_PLUS) {
+                log.warn("Rejected yearsInProfession={} for userId={}", years, user.getId());
+                throw new BadRequestException(
+                        "yearsInProfession must be between 0 and " + YEARS_IN_PROFESSION_MAX
+                                + ", or " + YEARS_IN_PROFESSION_PLUS + " for 15+");
+            }
         }
 
         UserLifeProfile life = ensureLife(user);
@@ -2449,5 +2537,59 @@ public class IdentityOnboardingService {
     private static String blankToNull(String value) {
         if (value == null || value.isBlank()) return null;
         return value.trim();
+    }
+
+    private static String normalizeFingerprintPart(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+    }
+
+    private static boolean addressHasIdentity(String line1, String city, String stateRegion, String postalCode) {
+        return trimStatic(line1) != null
+                || trimStatic(city) != null
+                || trimStatic(stateRegion) != null
+                || trimStatic(postalCode) != null;
+    }
+
+    private static String addressFingerprint(
+            String line1,
+            String line2,
+            String unit,
+            String city,
+            String stateRegion,
+            String postalCode,
+            String countryCode
+    ) {
+        return String.join("|",
+                normalizeFingerprintPart(line1),
+                normalizeFingerprintPart(line2),
+                normalizeFingerprintPart(unit),
+                normalizeFingerprintPart(city),
+                normalizeFingerprintPart(stateRegion),
+                normalizeFingerprintPart(postalCode),
+                normalizeFingerprintPart(countryCode));
+    }
+
+    private static String educationFingerprint(EducationDto dto, String institution) {
+        String graduationKey = Boolean.TRUE.equals(dto.currentlyStudying())
+                ? "current"
+                : normalizeFingerprintPart(dto.graduationYear() == null ? "" : String.valueOf(dto.graduationYear()));
+        return String.join("|",
+                normalizeFingerprintPart(dto.educationLevel()),
+                normalizeFingerprintPart(institution),
+                normalizeFingerprintPart(dto.degree()),
+                normalizeFingerprintPart(dto.fieldOfStudy()),
+                normalizeFingerprintPart(dto.startYear() == null ? "" : String.valueOf(dto.startYear())),
+                graduationKey);
+    }
+
+    private static String trimStatic(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

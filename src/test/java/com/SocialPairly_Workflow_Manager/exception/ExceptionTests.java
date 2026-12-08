@@ -32,8 +32,8 @@ class ExceptionTests {
         when(request.getRequestURI()).thenReturn("/api/test");
         when(response.isCommitted()).thenReturn(false);
 
-        ResponseEntity<Map<String, Object>> badRequest = handler.handleBadRequest(new BadRequestException("bad input"));
-        ResponseEntity<Map<String, Object>> notFound = handler.handleNotFound(new ResourceNotFoundException("missing resource"));
+        ResponseEntity<Map<String, Object>> badRequest = handler.handleBadRequest(new BadRequestException("bad input"), request);
+        ResponseEntity<Map<String, Object>> notFound = handler.handleNotFound(new ResourceNotFoundException("missing resource"), request);
         ResponseEntity<Map<String, Object>> unauthorized = handler.handleBadCredentials(new BadCredentialsException("bad"));
         ResponseEntity<Map<String, Object>> generic = handler.handleGeneric(new RuntimeException("boom"), request, response);
 

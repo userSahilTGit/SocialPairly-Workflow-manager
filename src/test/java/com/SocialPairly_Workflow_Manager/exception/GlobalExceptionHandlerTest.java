@@ -78,7 +78,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("TooManyRequestsException -> 429 with message")
     void tooManyRequests() {
         ResponseEntity<Map<String, Object>> resp =
-                handler.handleTooManyRequests(new TooManyRequestsException("Slow down"));
+                handler.handleTooManyRequests(new TooManyRequestsException("Slow down"), mockRequest());
         assertJsonError(resp, HttpStatus.TOO_MANY_REQUESTS, "Slow down");
     }
 
@@ -86,7 +86,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("UnprocessableEntityException -> 422 with message")
     void unprocessable() {
         ResponseEntity<Map<String, Object>> resp =
-                handler.handleUnprocessable(new UnprocessableEntityException("Cannot continue"));
+                handler.handleUnprocessable(new UnprocessableEntityException("Cannot continue"), mockRequest());
         assertJsonError(resp, HttpStatus.UNPROCESSABLE_ENTITY, "Cannot continue");
     }
 
@@ -94,7 +94,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("BadRequestException -> 400 with message")
     void badRequest() {
         ResponseEntity<Map<String, Object>> resp =
-                handler.handleBadRequest(new BadRequestException("Invalid file."));
+                handler.handleBadRequest(new BadRequestException("Invalid file."), mockRequest());
         assertJsonError(resp, HttpStatus.BAD_REQUEST, "Invalid file.");
     }
 
@@ -102,7 +102,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("ResourceNotFoundException -> 404 with message")
     void notFound() {
         ResponseEntity<Map<String, Object>> resp =
-                handler.handleNotFound(new ResourceNotFoundException("Media not found."));
+                handler.handleNotFound(new ResourceNotFoundException("Media not found."), mockRequest());
         assertJsonError(resp, HttpStatus.NOT_FOUND, "Media not found.");
     }
 
@@ -110,7 +110,7 @@ class GlobalExceptionHandlerTest {
     @DisplayName("ForbiddenException -> 403 with message")
     void forbidden() {
         ResponseEntity<Map<String, Object>> resp =
-                handler.handleForbidden(new ForbiddenException("No dashboard access"));
+                handler.handleForbidden(new ForbiddenException("No dashboard access"), mockRequest());
         assertJsonError(resp, HttpStatus.FORBIDDEN, "No dashboard access");
     }
 
