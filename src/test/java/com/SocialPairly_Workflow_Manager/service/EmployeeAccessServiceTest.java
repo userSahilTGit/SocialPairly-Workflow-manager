@@ -451,6 +451,35 @@ class EmployeeAccessServiceTest {
                 new UpdateRoleDashboardAccessRequest(EmployeeRoleCodes.EVENT_TEAM, DashboardKeys.RATINGS, true)));
     }
 
+    @Test
+    void requireSupportOpsAccessCoversRoleAndAssignmentBranches() {
+        when(currentUserService.getCurrentUser()).thenReturn(null);
+        assertThrows(ForbiddenException.class, () -> service.requireSupportOpsAccess());
+
+        User member = new User();
+        member.setRole(Role.USER);
+        member.setEmail("member@example.com");
+        when(currentUserService.getCurrentUser()).thenReturn(member);
+        assertThrows(ForbiddenException.class, () -> service.requireSupportOpsAccess());
+
+        User admin = new User();
+        admin.setRole(Role.ADMIN);
+        admin.setEmail("finance@socialpairly.com");
+        when(currentUserService.getCurrentUser()).thenReturn(admin);
+        StaffRoleAssignment finance = new StaffRoleAssignment();
+        finance.setRoleCode(EmployeeRoleCodes.FINANCE);
+        when(assignmentRepository.findByEmailIgnoreCaseAndActiveTrue("finance@socialpairly.com"))
+                .thenReturn(Optional.of(finance));
+        assertThrows(ForbiddenException.class, () -> service.requireSupportOpsAccess());
+
+        admin.setEmail("support@socialpairly.com");
+        StaffRoleAssignment support = new StaffRoleAssignment();
+        support.setRoleCode(EmployeeRoleCodes.CUSTOMER_SUPPORT);
+        when(assignmentRepository.findByEmailIgnoreCaseAndActiveTrue("support@socialpairly.com"))
+                .thenReturn(Optional.of(support));
+        assertDoesNotThrow(() -> service.requireSupportOpsAccess());
+    }
+
     private User superAdminUser() {
         User user = new User();
         user.setEmail("super@socialpairly.com");

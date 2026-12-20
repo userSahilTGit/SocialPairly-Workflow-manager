@@ -2,7 +2,9 @@ package com.SocialPairly_Workflow_Manager.service;
 
 import com.SocialPairly_Workflow_Manager.constants.OnboardingSteps;
 import com.SocialPairly_Workflow_Manager.dto.IdentityBackgroundRequest;
+import com.SocialPairly_Workflow_Manager.dto.IdentitySectionDtos.CivilJudgmentDto;
 import com.SocialPairly_Workflow_Manager.dto.IdentitySectionDtos.CurrentResidenceDto;
+import com.SocialPairly_Workflow_Manager.dto.IdentitySectionDtos.EducationDto;
 import com.SocialPairly_Workflow_Manager.dto.IdentitySectionDtos.RelationshipDto;
 import com.SocialPairly_Workflow_Manager.entity.*;
 import com.SocialPairly_Workflow_Manager.exception.BadRequestException;
@@ -244,6 +246,84 @@ class IdentityOnboardingServiceTest {
                 null, null, null, null,
                 null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    private static IdentityBackgroundRequest educationRequest(EducationDto education) {
+        return new IdentityBackgroundRequest(
+                IdentityOnboardingService.ACTION_SAVE_LATER,
+                null, "Ada", null, "Lovelace", null, null,
+                null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, List.of(education), null, null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void civilJudgmentApproxYear1900IsRejected() {
+        profile.setDateOfBirth(LocalDate.of(1990, 1, 1));
+        CivilJudgmentDto civil = new CivilJudgmentDto("YES", "Fraud", "TX", 1900, false, "old");
+        IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                IdentityOnboardingService.ACTION_SAVE_LATER,
+                null, "Ada", null, "Lovelace", null, null,
+                null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, civil, null, null, null, null);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, req));
+        assertTrue(ex.getMessage().contains("civilJudgment.approxYear"));
+        assertTrue(ex.getMessage().contains("between"));
+    }
+
+    @Test
+    void civilJudgmentOversizedCategoriesRejected() {
+        profile.setDateOfBirth(LocalDate.of(1990, 1, 1));
+        CivilJudgmentDto civil = new CivilJudgmentDto(
+                "YES", "x".repeat(256), "TX", 2015, false, null);
+        IdentityBackgroundRequest req = new IdentityBackgroundRequest(
+                IdentityOnboardingService.ACTION_SAVE_LATER,
+                null, "Ada", null, "Lovelace", null, null,
+                null, null, null, null,
+                null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, civil, null, null, null, null);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, req));
+        assertTrue(ex.getMessage().contains("categories"));
+    }
+
+    @Test
+    void educationStartInBirthYearIsRejected() {
+        profile.setDateOfBirth(LocalDate.of(2000, 1, 15));
+        EducationDto edu = new EducationDto(
+                null, "HIGH_SCHOOL", null, null, "Test School",
+                null, null, null, 2000, null, 2005, false, null, null, null);
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, educationRequest(edu)));
+
+        assertTrue(ex.getMessage().contains("at least "
+                + IdentityOnboardingService.MIN_EDUCATION_START_AGE_YEARS
+                + " years after date of birth"));
+    }
+
+    @Test
+    void educationGraduationEqualToStartIsRejected() {
+        profile.setDateOfBirth(LocalDate.of(1990, 6, 1));
+        EducationDto sameYear = new EducationDto(
+                null, "BACHELOR", "BS", "CS", "MIT",
+                null, "US", null, 2010, null, 2010, false, null, null, null);
+
+        BadRequestException yearEx = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, educationRequest(sameYear)));
+        assertTrue(yearEx.getMessage().contains("after start year"));
+
+        EducationDto sameMonth = new EducationDto(
+                null, "BACHELOR", "BS", "CS", "MIT",
+                null, "US", 6, 2010, 6, 2010, false, null, null, null);
+
+        BadRequestException monthEx = assertThrows(BadRequestException.class,
+                () -> service.saveIdentity(user, educationRequest(sameMonth)));
+        assertTrue(monthEx.getMessage().contains("after start date"));
     }
 
     @Test

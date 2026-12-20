@@ -545,6 +545,40 @@ class EmailServiceAdditionalTests {
         verify(mailSender, times(5)).send(any(MimeMessage.class));
     }
 
+    @Test
+    void nudgeInvitationAndRemovalEmailsCoverRemainingBranches() {
+        User bad = new User();
+        bad.setEmail("not-an-email");
+        emailService.sendProfileCompletionNudgeEmail(bad, "please finish");
+        emailService.sendEventRemovalEmail(bad, sampleEvent(), 0, 0);
+        verify(mailSender, never()).send(any(MimeMessage.class));
+
+        when(mailSender.createMimeMessage()).thenReturn(mimeMessage);
+        emailService.sendProfileCompletionNudgeEmail(validUser(), null);
+        emailService.sendProfileCompletionNudgeEmail(validUser(), "  ");
+        emailService.sendProfileCompletionNudgeEmail(validUser(), "Please add photos");
+
+        EventDetail selected = sampleEvent();
+        selected.setEnrollmentType(com.SocialPairly_Workflow_Manager.entity.EnrollmentType.SELECTED);
+        selected.setTokenCost(null);
+        emailService.sendEventInvitationEmail(validUser(), selected);
+        selected.setTokenCost(25);
+        emailService.sendEventInvitationEmail(validUser(), selected);
+
+        EventDetail open = sampleEvent();
+        open.setEnrollmentType(com.SocialPairly_Workflow_Manager.entity.EnrollmentType.OPEN);
+        open.setTokenCost(0);
+        emailService.sendEventInvitationEmail(validUser(), open);
+        open.setTokenCost(40);
+        emailService.sendEventInvitationEmail(validUser(), open);
+
+        emailService.sendEventRemovalEmail(validUser(), sampleEvent(), 0, 10);
+        emailService.sendEventRemovalEmail(validUser(), sampleEvent(), 1, 11);
+        emailService.sendEventRemovalEmail(validUser(), sampleEvent(), 3, 13);
+
+        verify(mailSender, times(10)).send(any(MimeMessage.class));
+    }
+
     private EventDetail sampleEvent() {
         EventDetail event = new EventDetail();
         event.setId(42L);

@@ -136,4 +136,38 @@ class EventControllerTest {
 
         assertEquals(47, response.getBody().tokenBalance());
     }
+
+    @Test
+    void homeStateShouldReturnHomePayload() {
+        UserEventHomeStateDto home = new UserEventHomeStateDto(
+                "READY", null, null, null, List.of(), 25);
+        when(userEventService.getHomeState(user)).thenReturn(home);
+
+        ResponseEntity<UserEventHomeStateDto> response = eventController.homeState();
+        assertSame(home, response.getBody());
+    }
+
+    @Test
+    void bookSlotShouldDelegateToService() {
+        EventBookSlotResponseDto booked = new EventBookSlotResponseDto(
+                10L, "accepted", "ENTRY", "CODE-1", 100, 40,
+                null, "Mixer", "Hall", "NYC",
+                LocalDate.of(2026, 6, 1), LocalTime.of(18, 0), "Member"
+        );
+        when(userEventService.bookSlot(10L, user)).thenReturn(booked);
+
+        ResponseEntity<EventBookSlotResponseDto> response = eventController.bookSlot(10L);
+        assertSame(booked, response.getBody());
+    }
+
+    @Test
+    void dismissAndSeenNotificationsShouldDelegateToService() {
+        ResponseEntity<java.util.Map<String, String>> dismissed = eventController.dismissNotification(5L);
+        ResponseEntity<java.util.Map<String, String>> seen = eventController.markNotificationSeen(6L);
+
+        assertEquals("Notification dismissed", dismissed.getBody().get("message"));
+        assertEquals("Notification marked seen", seen.getBody().get("message"));
+        verify(userEventService).dismissNotification(5L, user);
+        verify(userEventService).markNotificationSeen(6L, user);
+    }
 }
