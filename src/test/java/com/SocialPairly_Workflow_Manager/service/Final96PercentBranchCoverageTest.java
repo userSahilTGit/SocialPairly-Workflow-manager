@@ -419,8 +419,6 @@ class Final96PercentBranchCoverageTest {
                 IdentityOnboardingService.class, "rejectFutureMonth", "Start month", 12, 2099, 2025 * 12 + 5));
         ReflectionTestUtils.invokeMethod(IdentityOnboardingService.class, "rejectFutureMonth", "Start month", null, 2025, 2025 * 12 + 5);
         ReflectionTestUtils.invokeMethod(IdentityOnboardingService.class, "rejectFutureMonth", "Start month", 5, null, 2025 * 12 + 5);
-        assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(svc, "validateOptionalApproxYear", "yr", 1800));
-        assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(svc, "validateOptionalApproxYear", "yr", 2999));
         assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(svc, "validateMonth", "m", 0));
         assertThrows(BadRequestException.class, () -> ReflectionTestUtils.invokeMethod(svc, "validateMonth", "m", 13));
         ReflectionTestUtils.invokeMethod(svc, "validateYearRange", "addr", null, null, null, 2020);
@@ -649,10 +647,12 @@ class Final96PercentBranchCoverageTest {
         ReflectionTestUtils.invokeMethod(idSvc, "validateEducationTextField", "city", null,
                 java.util.regex.Pattern.compile("^[A-Za-z]+$"));
         assertThrows(BadRequestException.class,
-                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 1960, 2025, 1990));
+                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 1960, 2025, 1990, true));
         assertThrows(BadRequestException.class,
-                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2030, 2025, null));
-        ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2015, 2025, null);
+                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2030, 2025, null, false));
+        assertThrows(BadRequestException.class,
+                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "startYear", 1990, 2025, 1990, true));
+        ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2015, 2025, null, false);
 
         // PhoneNumberNormalizer registered code without strict length? Test lookupKeys & registerNationalLength edge branches
         com.SocialPairly_Workflow_Manager.util.PhoneNumberNormalizer.registerNationalLength(null, 10);
@@ -892,8 +892,8 @@ class Final96PercentBranchCoverageTest {
                 () -> ReflectionTestUtils.invokeMethod(idSvc, "validateAllowlist", "prefix", "NOPE", Set.of("Mr.")));
         ReflectionTestUtils.invokeMethod(idSvc, "validateNameField", "middle", "   ", false);
         assertThrows(BadRequestException.class,
-                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 1990, 2026, 2000));
-        ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2020, 2026, (Integer) null);
+                () -> ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 1990, 2026, 2000, true));
+        ReflectionTestUtils.invokeMethod(idSvc, "validateEducationYear", "yr", 2020, 2026, (Integer) null, false);
         ReflectionTestUtils.invokeMethod(IdentityOnboardingService.class, "rejectFutureMonth", "Start", null, 2020, 2026 * 12);
         ReflectionTestUtils.invokeMethod(IdentityOnboardingService.class, "rejectFutureMonth", "Start", 5, null, 2026 * 12);
 

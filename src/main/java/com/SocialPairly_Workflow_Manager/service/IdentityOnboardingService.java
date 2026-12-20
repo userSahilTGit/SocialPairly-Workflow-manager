@@ -1125,7 +1125,10 @@ public class IdentityOnboardingService {
             throw new BadRequestException("divorcesCount cannot exceed previousMarriagesCount");
         }
         validateOptionalYesNoPrefer("coParenting", dto.coParenting());
-        validateOptionalApproxYear("mostRecentDivorceYear", dto.mostRecentDivorceYear());
+        validateOptionalApproxYear(
+                "mostRecentDivorceYear",
+                dto.mostRecentDivorceYear(),
+                dateOfBirthFor(user));
         if (dto.relationshipModelPref() != null && !dto.relationshipModelPref().isBlank()) {
             validateAllowlistEnum("relationshipModelPref",
                     dto.relationshipModelPref().trim().toUpperCase(Locale.ROOT),
@@ -1238,6 +1241,8 @@ public class IdentityOnboardingService {
     }
 
     private static final int EDUCATION_MIN_YEAR = 1970;
+    /** Earliest education start relative to birth year (blocks start = DOB year). */
+    static final int MIN_EDUCATION_START_AGE_YEARS = 5;
     private static final Pattern EDUCATION_CITY_PATTERN = Pattern.compile("^[\\p{L}][\\p{L} ]{0,119}$");
     private static final Pattern EDUCATION_TEXT_PATTERN = Pattern.compile("^[\\p{L}][\\p{L} ]{0,254}$");
     private static final Pattern PREFERRED_LOCATION_TEXT_PATTERN =
@@ -1281,7 +1286,7 @@ public class IdentityOnboardingService {
             validateEducationTextField("city", trimToNull(dto.city()), EDUCATION_CITY_PATTERN);
 
             validateMonth("startMonth", dto.startMonth());
-            validateEducationYear("startYear", dto.startYear(), currentYear, dobYear);
+            validateEducationYear("startYear", dto.startYear(), currentYear, dobYear, true);
             rejectFutureMonth("Start month", dto.startMonth(), dto.startYear(), currentMonthKey);
 
             boolean currentlyStudying = Boolean.TRUE.equals(dto.currentlyStudying());
@@ -1289,16 +1294,20 @@ public class IdentityOnboardingService {
             Integer graduationYear = currentlyStudying ? null : dto.graduationYear();
             if (!currentlyStudying) {
                 validateMonth("graduationMonth", graduationMonth);
-                validateEducationYear("graduationYear", graduationYear, currentYear, dobYear);
+                validateEducationYear("graduationYear", graduationYear, currentYear, dobYear, false);
                 rejectFutureMonth("Graduation month", graduationMonth, graduationYear, currentMonthKey);
                 if (dto.startYear() != null && graduationYear != null && graduationYear < dto.startYear()) {
                     throw new BadRequestException("Graduation year cannot be before start year");
                 }
                 if (dto.startYear() != null && graduationYear != null) {
+                    boolean bothMonths = dto.startMonth() != null && graduationMonth != null;
+                    if (!bothMonths && graduationYear <= dto.startYear()) {
+                        throw new BadRequestException("Graduation year must be after start year");
+                    }
                     int startKey = dto.startYear() * 12 + (dto.startMonth() == null ? 1 : dto.startMonth());
                     int endKey = graduationYear * 12 + (graduationMonth == null ? 1 : graduationMonth);
-                    if (endKey < startKey) {
-                        throw new BadRequestException("Graduation date cannot be before start date");
+                    if (bothMonths && endKey <= startKey) {
+                        throw new BadRequestException("Graduation date must be after start date");
                     }
                 }
             }
@@ -1334,14 +1343,20 @@ public class IdentityOnboardingService {
         }
     }
 
-    private void validateEducationYear(String field, Integer year, int currentYear, Integer dobYear) {
+    private void validateEducationYear(
+            String field, Integer year, int currentYear, Integer dobYear, boolean startYear) {
         if (year == null) {
             return;
         }
         if (year < EDUCATION_MIN_YEAR || year > currentYear) {
             throw new BadRequestException(field + " must be between " + EDUCATION_MIN_YEAR + " and " + currentYear);
         }
-        if (dobYear != null && year < dobYear) {
+        if (startYear && dobYear != null && year < dobYear + MIN_EDUCATION_START_AGE_YEARS) {
+            throw new BadRequestException(
+                    "Start year must be at least " + MIN_EDUCATION_START_AGE_YEARS
+                            + " years after date of birth");
+        }
+        if (!startYear && dobYear != null && year < dobYear) {
             throw new BadRequestException(field + " cannot be earlier than date of birth");
         }
     }
@@ -1545,12 +1560,16 @@ public class IdentityOnboardingService {
                     blankToNull(dto.governmentOffenderRegistry().trim().toUpperCase(Locale.ROOT)));
         }
         life.setSafetyJurisdiction(trimToNull(dto.jurisdiction()));
-        validateOptionalApproxYear("safety.approxYear", dto.approxYear());
+        validateOptionalApproxYear("safety.approxYear", dto.approxYear(), dateOfBirthFor(user));
         life.setSafetyApproxYear(dto.approxYear());
         life.setSafetyCaseResolved(dto.caseResolved());
         life.setSafetyExplanation(trimToNull(dto.explanation()));
         lifeProfileRepository.save(life);
     }
+
+    private static final int CIVIL_CATEGORIES_MAX_LEN = 255;
+    private static final int CIVIL_JURISDICTION_MAX_LEN = 120;
+    private static final int CIVIL_EXPLANATION_MAX_LEN = 2000;
 
     private void applyCivilJudgment(User user, CivilJudgmentDto dto) {
         validateOptionalYesNoPrefer("hasJudgment", dto.hasJudgment());
@@ -1559,12 +1578,27 @@ public class IdentityOnboardingService {
         if (dto.hasJudgment() != null) {
             life.setHasJudgment(blankToNull(dto.hasJudgment().trim().toUpperCase(Locale.ROOT)));
         }
-        life.setCivilCategories(trimToNull(dto.categories()));
-        life.setCivilJurisdiction(trimToNull(dto.jurisdiction()));
-        validateOptionalApproxYear("civilJudgment.approxYear", dto.approxYear());
+        String categories = trimToNull(dto.categories());
+        if (categories != null && categories.length() > CIVIL_CATEGORIES_MAX_LEN) {
+            throw new BadRequestException(
+                    "civilJudgment.categories must be at most " + CIVIL_CATEGORIES_MAX_LEN + " characters");
+        }
+        String jurisdiction = trimToNull(dto.jurisdiction());
+        if (jurisdiction != null && jurisdiction.length() > CIVIL_JURISDICTION_MAX_LEN) {
+            throw new BadRequestException(
+                    "civilJudgment.jurisdiction must be at most " + CIVIL_JURISDICTION_MAX_LEN + " characters");
+        }
+        String explanation = trimToNull(dto.explanation());
+        if (explanation != null && explanation.length() > CIVIL_EXPLANATION_MAX_LEN) {
+            throw new BadRequestException(
+                    "civilJudgment.explanation must be at most " + CIVIL_EXPLANATION_MAX_LEN + " characters");
+        }
+        life.setCivilCategories(categories);
+        life.setCivilJurisdiction(jurisdiction);
+        validateOptionalApproxYear("civilJudgment.approxYear", dto.approxYear(), dateOfBirthFor(user));
         life.setCivilApproxYear(dto.approxYear());
         life.setCivilResolved(dto.resolved());
-        life.setCivilExplanation(trimToNull(dto.explanation()));
+        life.setCivilExplanation(explanation);
         lifeProfileRepository.save(life);
     }
 
@@ -1813,13 +1847,30 @@ public class IdentityOnboardingService {
         validateOptionalEnum(field, value, IdentityReferenceEnums.SAFETY_ANSWERS);
     }
 
-    private void validateOptionalApproxYear(String field, Integer year) {
+    private LocalDate dateOfBirthFor(User user) {
+        if (user == null || user.getId() == null) {
+            return null;
+        }
+        UserProfile attached = user.getProfile();
+        if (attached != null && attached.getDateOfBirth() != null) {
+            return attached.getDateOfBirth();
+        }
+        return profileRepository.findByUserId(user.getId())
+                .map(UserProfile::getDateOfBirth)
+                .orElse(null);
+    }
+
+    private void validateOptionalApproxYear(String field, Integer year, LocalDate dateOfBirth) {
         if (year == null) {
             return;
         }
         int currentYear = java.time.Year.now().getValue();
-        if (year < 1900 || year > currentYear) {
-            throw new BadRequestException(field + " must be between 1900 and " + currentYear);
+        int minYear = currentYear - MAX_AGE;
+        if (dateOfBirth != null) {
+            minYear = Math.max(minYear, dateOfBirth.getYear());
+        }
+        if (year < minYear || year > currentYear) {
+            throw new BadRequestException(field + " must be between " + minYear + " and " + currentYear);
         }
     }
 

@@ -160,4 +160,25 @@ class EventAdminControllerTest {
         assertFalse(response.getBody().isEmpty());
         assertTrue(response.getBody().contains("Dinner Included"));
     }
+
+    @Test
+    void removeParticipantShouldDelegateToService() {
+        when(eventService.removeParticipant(1L, 10L)).thenReturn(detailDto);
+
+        ResponseEntity<EventDetailDto> response = eventAdminController.removeParticipant(1L, 10L);
+        assertSame(detailDto, response.getBody());
+    }
+
+    @Test
+    void remindParticipantShouldDelegateToService() {
+        EventParticipantDto participantDto = new EventParticipantDto(
+                1L, 10L, "User", "u@example.com", null, null, null,
+                "CODE-10", RsvpStatus.accepted, "ENTRY", null, LocalDateTime.now(),
+                0, "MANUAL", false, 0
+        );
+        when(eventService.remindParticipant(1L, 10L)).thenReturn(participantDto);
+
+        ResponseEntity<EventParticipantDto> response = eventAdminController.remindParticipant(1L, 10L);
+        assertSame(participantDto, response.getBody());
+    }
 }
