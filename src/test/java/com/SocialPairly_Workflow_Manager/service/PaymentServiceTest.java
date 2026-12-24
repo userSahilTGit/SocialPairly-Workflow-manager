@@ -22,7 +22,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.util.Optional;
@@ -55,7 +59,7 @@ public class PaymentServiceTest {
         paymentService = new PaymentService(
                 currentUserService, planRepository, subscriptionService, planUpgradeRequestRepository);
         ReflectionTestUtils.setField(paymentService, "secretKey", "test-secret");
-        ReflectionTestUtils.setField(paymentService, "frontendUrl", "http://localhost:3000");
+        bindOrigin("http://localhost:3002");
         stripeStatic = mockStatic(Stripe.class);
         sessionStatic = mockStatic(Session.class);
         Stripe.apiKey = "test-secret";
@@ -69,6 +73,7 @@ public class PaymentServiceTest {
         if (stripeStatic != null) {
             stripeStatic.close();
         }
+        RequestContextHolder.resetRequestAttributes();
     }
 
     @Test
@@ -101,6 +106,44 @@ public class PaymentServiceTest {
         assertEquals("Payment session created ", response.getMessage());
         assertEquals("sess_123", response.getSessionId());
         assertEquals("https://checkout.stripe.com/session/sess_123", response.getSessionUrl());
+
+        ArgumentCaptor<SessionCreateParams> params = ArgumentCaptor.forClass(SessionCreateParams.class);
+        sessionStatic.verify(() -> Session.create(params.capture()));
+        assertEquals("http://localhost:3002/subscriptions?payment=success&session_id={CHECKOUT_SESSION_ID}",
+                params.getValue().getSuccessUrl());
+        assertEquals("http://localhost:3002/subscriptions?payment=cancelled",
+                params.getValue().getCancelUrl());
+    }
+
+    @Test
+    public void checkoutProducts_returnsMemberToPublicSite_whenRequestOriginIsSocialPairly() throws Exception {
+        User user = new User();
+        user.setId(1L);
+        user.setEmail("user@test.com");
+
+        Plan plan = new Plan();
+        plan.setId(10L);
+        plan.setPlanName("Coffee");
+        plan.setAmount(new BigDecimal("50.00"));
+
+        when(currentUserService.getCurrentUser()).thenReturn(user);
+        when(planRepository.findById(10L)).thenReturn(Optional.of(plan));
+
+        bindOrigin("https://www.socialpairly.com");
+
+        Session mockSession = new Session();
+        mockSession.setId("sess_public");
+        mockSession.setUrl("https://checkout.stripe.com/session/sess_public");
+        sessionStatic.when(() -> Session.create(any(SessionCreateParams.class))).thenReturn(mockSession);
+
+        paymentService.checkoutProducts(new PaymentRequestDTO(5000L, 1L, "Coffee", "USD", 10L));
+
+        ArgumentCaptor<SessionCreateParams> params = ArgumentCaptor.forClass(SessionCreateParams.class);
+        sessionStatic.verify(() -> Session.create(params.capture()));
+        assertEquals("https://www.socialpairly.com/subscriptions?payment=success&session_id={CHECKOUT_SESSION_ID}",
+                params.getValue().getSuccessUrl());
+        assertEquals("https://www.socialpairly.com/subscriptions?payment=cancelled",
+                params.getValue().getCancelUrl());
     }
 
     @Test
@@ -282,5 +325,33 @@ public class PaymentServiceTest {
         when(currentUserService.getCurrentUser()).thenReturn(user);
         when(planUpgradeRequestRepository.findByIdWithDetails(99L)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> paymentService.checkoutUpgrade(99L));
+    }
+
+    @Test
+    public void checkoutProducts_rejectsCheckoutWhenInitiatingOriginIsMissing() {
+        User user = new User();
+        user.setId(1L);
+        user.setEmail("user@test.com");
+
+        Plan plan = new Plan();
+        plan.setId(10L);
+        plan.setPlanName("Coffee");
+        plan.setAmount(new BigDecimal("50.00"));
+
+        when(currentUserService.getCurrentUser()).thenReturn(user);
+        when(planRepository.findById(10L)).thenReturn(Optional.of(plan));
+
+        RequestContextHolder.resetRequestAttributes();
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> paymentService.checkoutProducts(new PaymentRequestDTO(5000L, 1L, "Coffee", "USD", 10L)));
+        assertTrue(ex.getMessage().contains("Unable to determine the site that started checkout"));
+        sessionStatic.verifyNoInteractions();
+    }
+
+    private static void bindOrigin(String origin) {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("Origin", origin);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 }

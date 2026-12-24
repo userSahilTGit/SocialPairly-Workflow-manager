@@ -11,6 +11,8 @@ import com.SocialPairly_Workflow_Manager.exception.BadRequestException;
 import com.SocialPairly_Workflow_Manager.exception.ResourceNotFoundException;
 import com.SocialPairly_Workflow_Manager.repository.PlanRepository;
 import com.SocialPairly_Workflow_Manager.repository.PlanUpgradeRequestRepository;
+import com.SocialPairly_Workflow_Manager.util.CheckoutReturnUrl;
+import com.SocialPairly_Workflow_Manager.util.EmailLinkOrigin;
 import com.stripe.Stripe;
 import com.stripe.exception.StripeException;
 import com.stripe.model.checkout.Session;
@@ -40,8 +42,9 @@ public class PaymentService {
     @Value("${stripe.secretKey}")
     private String secretKey;
 
-    @Value("${app.frontend.url}")
-    private String frontendUrl;
+    /** Hosts a checkout return URL may point at (localhost, the IP, the domain). */
+    @Value("${app.email.allowed-hosts:" + EmailLinkOrigin.DEFAULT_ALLOWED_HOSTS + "}")
+    private String allowedHosts;
 
     public PaymentService(CurrentUserService currentUserService,
                           PlanRepository planRepository,
@@ -131,11 +134,17 @@ public class PaymentService {
                         .putMetadata("userId", user.getId().toString())
                         .putMetadata("planId", plan.getId().toString());
 
+        String returnBase = CheckoutReturnUrl.fromCurrentRequest(allowedHosts);
+        if (returnBase == null || returnBase.isBlank()) {
+            throw new BadRequestException("Unable to determine the site that started checkout");
+        }
+        log.info("Stripe checkout return base URL={}", returnBase);
+
         SessionCreateParams.Builder paramsBuilder =
                 SessionCreateParams.builder()
                         .setMode(SessionCreateParams.Mode.PAYMENT)
-                        .setSuccessUrl(frontendUrl + "/subscriptions?payment=success&session_id={CHECKOUT_SESSION_ID}")
-                        .setCancelUrl(frontendUrl + "/subscriptions?payment=cancelled")
+                        .setSuccessUrl(returnBase + "/subscriptions?payment=success&session_id={CHECKOUT_SESSION_ID}")
+                        .setCancelUrl(returnBase + "/subscriptions?payment=cancelled")
                         .putMetadata("userId", user.getId().toString())
                         .putMetadata("planId", plan.getId().toString())
                         .addLineItem(lineItem);
