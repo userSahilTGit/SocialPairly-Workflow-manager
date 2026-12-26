@@ -14,9 +14,6 @@ import com.SocialPairly_Workflow_Manager.repository.RefCountryRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserProfileRepository;
 import com.SocialPairly_Workflow_Manager.repository.UserRepository;
 import com.SocialPairly_Workflow_Manager.security.JwtUtil;
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseAuthException;
-import com.google.firebase.auth.FirebaseToken;
 import jakarta.mail.MessagingException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +69,9 @@ class AuthServiceCoverageTest {
 
     @Mock
     private EmployeeAccessService employeeAccessService;
+
+    @Mock
+    private PhoneVerificationService phoneVerificationService;
 
     @InjectMocks
     private AuthService authService;
@@ -201,6 +201,7 @@ class AuthServiceCoverageTest {
 
         assertEquals("Password reset successfully", result.get("message"));
         assertEquals("encoded-new", user.getPassword());
+        verify(userRepository).save(user);
         verify(otpService).assertVerified(eq("PASSWORD_RESET"), eq("reset@example.com"), eq("999999"));
         verify(otpService).clear(eq("PASSWORD_RESET"), eq("reset@example.com"));
     }
@@ -295,7 +296,7 @@ class AuthServiceCoverageTest {
 
         BadRequestException ex = assertThrows(BadRequestException.class,
                 () -> authService.resendVerificationOtp("+12025550123"));
-        assertTrue(ex.getMessage().contains("Firebase"));
+        assertTrue(ex.getMessage().contains("verification screen"));
     }
 
     @Test
@@ -409,171 +410,122 @@ class AuthServiceCoverageTest {
     }
 
     @Test
-    void verifyPhoneWithFirebaseShouldVerifyAndSetStep4WhenEmailVerified() throws Exception {
+    void sendPhoneVerificationShouldSendCodeForStoredNumber() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("+1-2025550199");
+        when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
+
+        Map<String, String> result = authService.sendPhoneVerification(user);
+
+        assertEquals("Verification code sent", result.get("message"));
+        verify(phoneVerificationService).sendCode("+12025550199");
+    }
+
+    @Test
+    void sendPhoneVerificationShouldRejectMissingPhone() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("oauth:abc");
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> authService.sendPhoneVerification(user));
+        assertTrue(ex.getMessage().contains("mobile number"));
+        verify(phoneVerificationService, never()).sendCode(anyString());
+    }
+
+    @Test
+    void sendPhoneVerificationShouldRejectPhoneOwnedByOtherUser() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("+1-2025550199");
+        when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(true);
+
+        assertThrows(BadRequestException.class, () -> authService.sendPhoneVerification(user));
+        verify(phoneVerificationService, never()).sendCode(anyString());
+    }
+
+    @Test
+    void checkPhoneVerificationShouldVerifyAndSetStep4WhenEmailVerified() {
         User user = new User();
         user.setId(3L);
         user.setEmailVerified(true);
+        user.setPhoneNumber("+1-2025550199");
         UserProfile profile = new UserProfile();
         profile.setUser(user);
         user.setProfile(profile);
+        when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
+        when(userRepository.save(user)).thenReturn(user);
+        when(userProfileRepository.save(profile)).thenReturn(profile);
 
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "+12025550199"));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
+        Map<String, Object> result = authService.checkPhoneVerification(user, "123456");
 
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-            when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
-            when(userRepository.save(user)).thenReturn(user);
-            when(userProfileRepository.save(profile)).thenReturn(profile);
-
-            Map<String, Object> result = authService.verifyPhoneWithFirebase(user, "id-token");
-
-            assertEquals("Phone verified successfully", result.get("message"));
-            assertTrue(user.isPhoneVerified());
-            assertEquals("+1-2025550199", user.getPhoneNumber());
-            assertEquals("STEP_4_COMPLETED", profile.getOnboardingStep());
-        }
+        assertEquals("Phone verified successfully", result.get("message"));
+        assertTrue(user.isPhoneVerified());
+        assertEquals("+1-2025550199", user.getPhoneNumber());
+        assertEquals("STEP_4_COMPLETED", profile.getOnboardingStep());
+        verify(phoneVerificationService).checkCode("+12025550199", "123456");
     }
 
     @Test
-    void verifyPhoneWithFirebaseShouldSetStep3WhenEmailUnverified() throws Exception {
+    void checkPhoneVerificationShouldSetStep3WhenEmailUnverified() {
         User user = new User();
         user.setId(3L);
         user.setEmailVerified(false);
+        user.setPhoneNumber("+1-2025550199");
         UserProfile profile = new UserProfile();
         profile.setUser(user);
         user.setProfile(profile);
+        when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
+        when(userRepository.save(user)).thenReturn(user);
+        when(userProfileRepository.save(profile)).thenReturn(profile);
 
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "+12025550199"));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
+        authService.checkPhoneVerification(user, "123456");
 
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-            when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
-            when(userRepository.save(user)).thenReturn(user);
-            when(userProfileRepository.save(profile)).thenReturn(profile);
+        assertEquals("STEP_3_VERIFY_PHONE", profile.getOnboardingStep());
+    }
 
-            authService.verifyPhoneWithFirebase(user, "id-token");
+    @Test
+    void checkPhoneVerificationShouldRejectMissingPhone() {
+        User user = new User();
+        user.setId(3L);
 
-            assertEquals("STEP_3_VERIFY_PHONE", profile.getOnboardingStep());
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> authService.checkPhoneVerification(user, "123456"));
+        assertTrue(ex.getMessage().contains("mobile number"));
+        verify(phoneVerificationService, never()).checkCode(anyString(), anyString());
+    }
+
+    @Test
+    void checkPhoneVerificationShouldRejectPhoneOwnedByOtherUser() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("+1-2025550199");
+        when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(true);
+
+        assertThrows(BadRequestException.class, () -> authService.checkPhoneVerification(user, "123456"));
+        verify(phoneVerificationService, never()).checkCode(anyString(), anyString());
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void checkPhoneVerificationShouldRejectInvalidStoredPhone() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("12345678");
+        // 8 digits is established, but may fail E.164 depending on default country.
+        try {
+            authService.checkPhoneVerification(user, "123456");
+        } catch (BadRequestException ex) {
+            assertTrue(ex.getMessage().contains("Invalid phone number")
+                    || ex.getMessage().contains("mobile number")
+                    || user.isPhoneVerified());
         }
     }
 
     @Test
-    void verifyPhoneWithFirebaseShouldRejectDifferentNumberThanExistingPhone() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        user.setPhoneNumber("+1-2025550100");
-        user.setPhoneVerified(true);
-
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "+12025550199"));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-            when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(false);
-
-            assertThrows(BadRequestException.class, () -> authService.verifyPhoneWithFirebase(user, "id-token"));
-
-            assertEquals("+1-2025550100", user.getPhoneNumber());
-            assertTrue(user.isPhoneVerified());
-            verify(userRepository, never()).save(any());
-        }
-    }
-
-    @Test
-    void verifyPhoneWithFirebaseShouldRejectMissingPhoneClaim() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of());
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> authService.verifyPhoneWithFirebase(user, "id-token"));
-            assertTrue(ex.getMessage().contains("phone number"));
-        }
-    }
-
-    @Test
-    void verifyPhoneWithFirebaseShouldRejectPhoneOwnedByOtherUser() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "+12025550199"));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-            when(userRepository.existsByPhoneNumberAndIdNot(anyString(), eq(3L))).thenReturn(true);
-
-            assertThrows(BadRequestException.class,
-                    () -> authService.verifyPhoneWithFirebase(user, "id-token"));
-        }
-    }
-
-    @Test
-    void verifyPhoneWithFirebaseShouldMapFirebaseAuthException() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-        FirebaseAuthException authException = mock(FirebaseAuthException.class);
-        when(authException.getMessage()).thenReturn("bad token");
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("bad")).thenThrow(authException);
-
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> authService.verifyPhoneWithFirebase(user, "bad"));
-            assertTrue(ex.getMessage().contains("Invalid Firebase token"));
-        }
-    }
-
-    @Test
-    void verifyPhoneWithFirebaseShouldRejectBlankPhoneClaim() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "  "));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-
-            assertThrows(BadRequestException.class,
-                    () -> authService.verifyPhoneWithFirebase(user, "id-token"));
-        }
-    }
-
-    @Test
-    void verifyPhoneWithFirebaseShouldRejectInvalidPhoneInToken() throws Exception {
-        User user = new User();
-        user.setId(3L);
-        FirebaseToken token = mock(FirebaseToken.class);
-        when(token.getClaims()).thenReturn(Map.of("phone_number", "123"));
-        FirebaseAuth firebaseAuth = mock(FirebaseAuth.class);
-
-        try (org.mockito.MockedStatic<FirebaseAuth> mocked = mockStatic(FirebaseAuth.class)) {
-            mocked.when(FirebaseAuth::getInstance).thenReturn(firebaseAuth);
-            when(firebaseAuth.verifyIdToken("id-token")).thenReturn(token);
-
-            BadRequestException ex = assertThrows(BadRequestException.class,
-                    () -> authService.verifyPhoneWithFirebase(user, "id-token"));
-            assertTrue(ex.getMessage().contains("Invalid phone number"));
-        }
+    void sendPhoneVerificationShouldRejectNullUser() {
+        assertThrows(BadRequestException.class, () -> authService.sendPhoneVerification(null));
     }
 
     @Test

@@ -456,18 +456,34 @@ class AuthControllerTest {
     }
 
     @Test
-    void verifyPhoneWithFirebaseShouldDelegateToAuthService() {
+    void sendPhoneVerificationShouldDelegateToAuthService() {
         com.SocialPairly_Workflow_Manager.entity.User user = new com.SocialPairly_Workflow_Manager.entity.User();
         user.setId(9L);
         when(currentUserService.getCurrentUser()).thenReturn(user);
-        when(authService.verifyPhoneWithFirebase(user, "firebase-id-token"))
-                .thenReturn(Map.of("message", "Phone verified", "phoneVerified", true));
+        when(authService.sendPhoneVerification(user)).thenReturn(Map.of("message", "Verification code sent"));
 
-        ResponseEntity<Map<String, Object>> response = authController.verifyPhoneWithFirebase(
-                new com.SocialPairly_Workflow_Manager.dto.FirebasePhoneVerificationRequest("firebase-id-token"));
+        ResponseEntity<Map<String, String>> response = authController.sendPhoneVerification(httpRequest);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("Verification code sent", response.getBody().get("message"));
+        verify(authRateLimitService).check(eq(AuthRateLimitService.ACTION_PHONE_VERIFY_SEND), any(), eq("9"));
+    }
+
+    @Test
+    void checkPhoneVerificationShouldDelegateToAuthService() {
+        com.SocialPairly_Workflow_Manager.entity.User user = new com.SocialPairly_Workflow_Manager.entity.User();
+        user.setId(9L);
+        when(currentUserService.getCurrentUser()).thenReturn(user);
+        when(authService.checkPhoneVerification(user, "123456"))
+                .thenReturn(Map.of("message", "Phone verified"));
+
+        ResponseEntity<Map<String, Object>> response = authController.checkPhoneVerification(
+                new com.SocialPairly_Workflow_Manager.dto.PhoneVerificationCheckRequest("123456"),
+                httpRequest);
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("Phone verified", response.getBody().get("message"));
+        verify(authRateLimitService).check(eq(AuthRateLimitService.ACTION_PHONE_VERIFY_CHECK), any(), eq("9"));
     }
 
     @Test

@@ -1,7 +1,7 @@
 package com.SocialPairly_Workflow_Manager.controller;
 
 import com.SocialPairly_Workflow_Manager.dto.AuthResponse;
-import com.SocialPairly_Workflow_Manager.dto.FirebasePhoneVerificationRequest;
+import com.SocialPairly_Workflow_Manager.dto.PhoneVerificationCheckRequest;
 import com.SocialPairly_Workflow_Manager.dto.ForgotPasswordResetRequest;
 import com.SocialPairly_Workflow_Manager.dto.ForgotPasswordSendOtpRequest;
 import com.SocialPairly_Workflow_Manager.dto.ForgotPasswordVerifyOtpRequest;
@@ -183,12 +183,28 @@ public class AuthController {
         return ResponseEntity.ok(authService.verifyPhone(request));
     }
 
-    @PostMapping("/phone-verification/firebase")
-    public ResponseEntity<Map<String, Object>> verifyPhoneWithFirebase(
-            @Valid @RequestBody FirebasePhoneVerificationRequest request) {
+    @PostMapping("/phone-verification/send")
+    public ResponseEntity<Map<String, String>> sendPhoneVerification(HttpServletRequest httpRequest) {
         User user = currentUserService.getCurrentUser();
-        log.info("Firebase phone verification for userId={}", user.getId());
-        return ResponseEntity.ok(authService.verifyPhoneWithFirebase(user, request.idToken()));
+        log.info("Phone verification SMS request for userId={}", user.getId());
+        authRateLimitService.check(
+                AuthRateLimitService.ACTION_PHONE_VERIFY_SEND,
+                clientIp(httpRequest),
+                String.valueOf(user.getId()));
+        return ResponseEntity.ok(authService.sendPhoneVerification(user));
+    }
+
+    @PostMapping("/phone-verification/check")
+    public ResponseEntity<Map<String, Object>> checkPhoneVerification(
+            @Valid @RequestBody PhoneVerificationCheckRequest request,
+            HttpServletRequest httpRequest) {
+        User user = currentUserService.getCurrentUser();
+        log.info("Phone verification check for userId={}", user.getId());
+        authRateLimitService.check(
+                AuthRateLimitService.ACTION_PHONE_VERIFY_CHECK,
+                clientIp(httpRequest),
+                String.valueOf(user.getId()));
+        return ResponseEntity.ok(authService.checkPhoneVerification(user, request.otp()));
     }
 
     @PostMapping("/resend-verification")

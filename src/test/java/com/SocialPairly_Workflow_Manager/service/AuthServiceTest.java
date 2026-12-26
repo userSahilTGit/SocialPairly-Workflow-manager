@@ -68,6 +68,9 @@ class AuthServiceTest {
     @Mock
     private EmployeeAccessService employeeAccessService;
 
+    @Mock
+    private PhoneVerificationService phoneVerificationService;
+
     private AuthService authService;
 
     @BeforeEach
@@ -75,7 +78,7 @@ class AuthServiceTest {
         jwtUtil = new JwtUtil("01234567890123456789012345678901", 3600000, 2592000000L);
         authService = new AuthService(userRepository, userProfileRepository, refCountryRepository, passwordEncoder,
                 authenticationManager, jwtUtil, otpService, userService, emailService, loginAccountSecurityService,
-                employeeAccessService);
+                employeeAccessService, phoneVerificationService);
         org.springframework.test.util.ReflectionTestUtils.setField(authService, "defaultCountryCode", "+1");
         lenient().doNothing().when(loginAccountSecurityService).assertAccountAllowsLogin(any(), any(), any());
         lenient().doNothing().when(loginAccountSecurityService).recordSuccessfulLogin(any(), any(), any());

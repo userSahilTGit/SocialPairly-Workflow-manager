@@ -153,7 +153,7 @@ class UserServiceAdditionalTests {
 
         assertEquals("+91-9876543210", user.getPhoneNumber());
         assertFalse(user.isPhoneVerified());
-        assertEquals("Phone number saved. Complete Firebase SMS verification to confirm it.", result.get("message"));
+        assertEquals("Phone number saved. Complete SMS verification to confirm it.", result.get("message"));
         verify(userRepository).save(user);
         verifyNoInteractions(otpService);
     }

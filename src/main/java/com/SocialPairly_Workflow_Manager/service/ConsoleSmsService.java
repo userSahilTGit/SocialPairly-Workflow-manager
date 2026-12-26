@@ -13,8 +13,7 @@ public class ConsoleSmsService implements SmsService {
 
     @Override
     public void sendOtp(String phoneNumber, String otp) {
-        log.info("[SMS-CONSOLE] OTP would be sent (redacted) to {} (phone verification uses Firebase Auth).",
-                maskPhone(phoneNumber));
+        log.info("[SMS-CONSOLE] OTP would be sent to {}", maskPhone(phoneNumber));
     }
 
     private static String maskPhone(String phoneNumber) {

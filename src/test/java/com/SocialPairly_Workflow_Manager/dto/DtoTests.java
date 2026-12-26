@@ -23,6 +23,7 @@ class DtoTests {
         ForgotPasswordSendOtpRequest sendOtp = new ForgotPasswordSendOtpRequest("ada@example.com");
         ForgotPasswordVerifyOtpRequest verifyOtp = new ForgotPasswordVerifyOtpRequest("ada@example.com", "222222");
         ForgotPasswordResetRequest reset = new ForgotPasswordResetRequest("ada@example.com", "222222", "newSecret", "newSecret");
+        PhoneVerificationCheckRequest phoneCheck = new PhoneVerificationCheckRequest("123456");
         ProfileRequest profile = new ProfileRequest("about", "Engineer", "balanced", "Berlin", "Germany", 52.5, 13.4, LocalDate.of(1990, 1, 1), "F", null, null, Set.of("music"), List.of(new ProfileRequest.EducationDto("MIT", "BSc", "CS", 2010, 2014)));
         QuestionRequest questionRequest = new QuestionRequest("Question", QuestionType.SINGLE_CHOICE, "Lifestyle", true, true, List.of("A", "B"));
 
@@ -32,6 +33,7 @@ class DtoTests {
         assertEquals("1234", deleteAccount.otp());
         assertEquals("222222", verifyOtp.otp());
         assertEquals("newSecret", reset.newPassword());
+        assertEquals("123456", phoneCheck.otp());
         assertEquals("Engineer", profile.occupation());
         assertEquals("music", profile.interests().iterator().next());
         assertEquals("Question", questionRequest.questionText());

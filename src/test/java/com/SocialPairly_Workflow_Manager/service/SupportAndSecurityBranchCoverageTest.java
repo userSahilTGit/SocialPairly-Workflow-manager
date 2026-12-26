@@ -283,9 +283,11 @@ class SupportAndSecurityBranchCoverageTest {
         EmailService emailSvc = mock(EmailService.class);
         LoginAccountSecurityService secSvc = mock(LoginAccountSecurityService.class);
         EmployeeAccessService empAccessMock = mock(EmployeeAccessService.class);
+        PhoneVerificationService phoneVerifyMock = mock(PhoneVerificationService.class);
 
         AuthService authService = new AuthService(
-                userRepo, profileRepo, countryRepo, encoder, authMgr, jwt, otp, userSvcMock, emailSvc, secSvc, empAccessMock);
+                userRepo, profileRepo, countryRepo, encoder, authMgr, jwt, otp, userSvcMock, emailSvc, secSvc, empAccessMock,
+                phoneVerifyMock);
         ReflectionTestUtils.setField(authService, "defaultCountryCode", "+91");
 
         String long61 = "A".repeat(61);

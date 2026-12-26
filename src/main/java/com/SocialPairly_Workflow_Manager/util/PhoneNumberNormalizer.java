@@ -58,7 +58,7 @@ public final class PhoneNumberNormalizer {
         return formatStorage(parts);
     }
 
-    /** E.164 without hyphen — for Firebase SMS and similar APIs. */
+    /** E.164 without hyphen — for Twilio Verify and similar APIs. */
     public static String toE164(String raw, String defaultCountryCode) {
         PhoneParts parts = parse(raw, defaultCountryCode);
         return parts.countryCode() + parts.national();
