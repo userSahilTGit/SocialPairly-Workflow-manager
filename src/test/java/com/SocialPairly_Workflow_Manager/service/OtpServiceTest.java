@@ -76,4 +76,14 @@ class OtpServiceTest {
                 () -> otpService.verify(AuthOtpCode.PURPOSE_EMAIL_VERIFY, "user@example.com", "9999"));
         assertEquals(1, stored.getAttemptCount());
     }
+
+    @Test
+    void shouldGenerateSixDigitPhoneOtpAndClampLength() {
+        String six = otpService.generateAndStore(AuthOtpCode.PURPOSE_PHONE_VERIFY, "+12025550123", 10, 6);
+        assertEquals(6, six.length());
+        String min = otpService.generateAndStore(AuthOtpCode.PURPOSE_PHONE_VERIFY, "+12025550123", 0, 2);
+        assertEquals(4, min.length());
+        String max = otpService.generateAndStore(AuthOtpCode.PURPOSE_PHONE_VERIFY, "+12025550123", 10, 12);
+        assertEquals(8, max.length());
+    }
 }

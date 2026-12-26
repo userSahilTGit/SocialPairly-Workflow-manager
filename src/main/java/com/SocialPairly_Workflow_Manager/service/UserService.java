@@ -265,7 +265,7 @@ public class UserService {
     /**
      * Save/change the authenticated user's phone number and mark it unverified.
      * The first number can be added freely; replacing an existing number requires the
-     * {@link AuthOtpCode#PURPOSE_PHONE_CHANGE} email code. SMS OTP is sent by Firebase on the client.
+     * {@link AuthOtpCode#PURPOSE_PHONE_CHANGE} email code. SMS OTP is sent after save via Twilio Verify.
      */
     @Transactional
     public Map<String, Object> updatePhone(User currentUser, String rawPhone, String otp) {
@@ -305,7 +305,7 @@ public class UserService {
         }
 
         return Map.of(
-                "message", "Phone number saved. Complete Firebase SMS verification to confirm it.",
+                "message", "Phone number saved. Complete SMS verification to confirm it.",
                 "user", UserDto.from(currentUser)
         );
     }

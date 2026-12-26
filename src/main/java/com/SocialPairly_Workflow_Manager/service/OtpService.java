@@ -48,12 +48,19 @@ public class OtpService {
 
     @Transactional
     public String generateAndStore(String purpose, String identifier, int ttlMinutes) {
+        return generateAndStore(purpose, identifier, ttlMinutes, 4);
+    }
+
+    @Transactional
+    public String generateAndStore(String purpose, String identifier, int ttlMinutes, int digits) {
         int ttl = Math.max(1, ttlMinutes);
+        int length = Math.min(8, Math.max(4, digits));
         String key = normalize(identifier);
         LocalDateTime now = LocalDateTime.now();
         authOtpCodeRepository.consumeAllActive(purpose, key, now);
 
-        String otp = String.format("%04d", random.nextInt(10000));
+        int bound = (int) Math.pow(10, length);
+        String otp = String.format("%0" + length + "d", random.nextInt(bound));
         AuthOtpCode row = new AuthOtpCode();
         row.setPurpose(purpose);
         row.setIdentifier(key);

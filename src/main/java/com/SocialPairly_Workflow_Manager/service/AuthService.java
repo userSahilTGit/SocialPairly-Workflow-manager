@@ -21,9 +21,6 @@ import com.SocialPairly_Workflow_Manager.security.JwtUtil;
 import com.SocialPairly_Workflow_Manager.util.ContactIdentifier;
 import com.SocialPairly_Workflow_Manager.util.LogMasker;
 import com.SocialPairly_Workflow_Manager.util.PhoneNumberNormalizer;
-import com.google.firebase.auth.FirebaseAuth;
-import com.google.firebase.auth.FirebaseAuthException;
-import com.google.firebase.auth.FirebaseToken;
 import jakarta.mail.MessagingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +53,7 @@ public class AuthService {
     private final EmailService emailService;
     private final LoginAccountSecurityService loginAccountSecurityService;
     private final EmployeeAccessService employeeAccessService;
+    private final PhoneVerificationService phoneVerificationService;
 
     @Value("${app.sms.default-country-code:+91}")
     private String defaultCountryCode;
@@ -70,7 +68,8 @@ public class AuthService {
                        UserService userService,
                        EmailService emailService,
                        LoginAccountSecurityService loginAccountSecurityService,
-                       EmployeeAccessService employeeAccessService) {
+                       EmployeeAccessService employeeAccessService,
+                       PhoneVerificationService phoneVerificationService) {
         this.userRepository = userRepository;
         this.userProfileRepository = userProfileRepository;
         this.refCountryRepository = refCountryRepository;
@@ -82,6 +81,7 @@ public class AuthService {
         this.emailService = emailService;
         this.loginAccountSecurityService = loginAccountSecurityService;
         this.employeeAccessService = employeeAccessService;
+        this.phoneVerificationService = phoneVerificationService;
     }
 
     /** Worldwide ISO countries with dialing codes for signup/signin dropdowns (BUG-1570). */
@@ -191,7 +191,7 @@ public class AuthService {
         } catch (Exception mailEx) {
             log.warn("Plan promotion email failed for {}: {}", LogMasker.email(saved.getEmail()), mailEx.getMessage());
         }
-        // Phone SMS is handled by Firebase on the client (optional verification)
+        // Phone SMS verification is optional and completed after email OTP via Twilio Verify.
 
         String token = jwtUtil.generateToken(saved.getEmail(), false);
         return new AuthResponse(token, employeeAccessService.toEnrichedDto(saved));
@@ -219,53 +219,60 @@ public class AuthService {
     @Transactional
     public Map<String, String> verifyPhone(VerifyContactRequest request) {
         throw new BadRequestException(
-                "Legacy phone OTP is disabled. Use Firebase phone verification.");
+                "Use the authenticated phone verification endpoints to confirm your mobile number.");
     }
 
     /**
-     * Verifies a Firebase Phone Auth ID token for the authenticated SocialPairly user,
-     * then marks phone_verified=true and stores the E.164 number from the token.
+     * Sends an SMS verification code to the authenticated user's stored phone number.
+     */
+    public Map<String, String> sendPhoneVerification(User currentUser) {
+        String phoneE164 = requireAccountPhoneE164(currentUser);
+        if (phoneNumberExistsForOtherUser(currentUser.getPhoneNumber(), currentUser.getId())) {
+            throw new BadRequestException("This phone number is already registered to another account");
+        }
+        phoneVerificationService.sendCode(phoneE164);
+        log.info("Phone verification SMS sent for userId={} phone={}",
+                currentUser.getId(), LogMasker.phone(phoneE164));
+        return Map.of("message", "Verification code sent");
+    }
+
+    /**
+     * Checks the SMS code for the authenticated user's stored phone number,
+     * then marks phone_verified=true.
      */
     @Transactional
-    public Map<String, Object> verifyPhoneWithFirebase(User currentUser, String idToken) {
-        try {
-            FirebaseToken decoded = FirebaseAuth.getInstance().verifyIdToken(idToken);
-            Object phoneClaim = decoded.getClaims().get("phone_number");
-            if (phoneClaim == null || phoneClaim.toString().isBlank()) {
-                throw new BadRequestException("Firebase token does not contain a verified phone number");
-            }
-            String phoneE164 = normalizePhoneE164OrThrow(phoneClaim.toString());
-            String phoneStorage = PhoneNumberNormalizer.toStorageFormat(phoneE164, defaultCountryCode);
+    public Map<String, Object> checkPhoneVerification(User currentUser, String otp) {
+        String phoneE164 = requireAccountPhoneE164(currentUser);
+        String phoneStorage = PhoneNumberNormalizer.toStorageFormat(phoneE164, defaultCountryCode);
 
-            if (phoneNumberExistsForOtherUser(phoneStorage, currentUser.getId())) {
-                throw new BadRequestException("This phone number is already registered to another account");
-            }
-            if (PhoneNumberNormalizer.isEstablished(currentUser.getPhoneNumber())
-                    && !PhoneNumberNormalizer.sameNumber(currentUser.getPhoneNumber(), phoneStorage, defaultCountryCode)) {
-                throw new BadRequestException(
-                        "This SMS code is for a different number than the one on your account. "
-                                + "Approve the number change with the code sent to your email first.");
-            }
-
-            currentUser.setPhoneNumber(phoneStorage);
-            currentUser.setPhoneVerified(true);
-            UserProfile profile = ensureProfile(currentUser);
-            if (currentUser.isEmailVerified()) {
-                profile.setOnboardingStep("STEP_4_COMPLETED");
-            } else {
-                profile.setOnboardingStep("STEP_3_VERIFY_PHONE");
-            }
-            userProfileRepository.save(profile);
-            userRepository.save(currentUser);
-            log.info("Firebase phone verified for userId={} phone={}", currentUser.getId(), LogMasker.phone(phoneE164));
-            return Map.of(
-                    "message", "Phone verified successfully",
-                    "user", employeeAccessService.toEnrichedDto(currentUser)
-            );
-        } catch (FirebaseAuthException e) {
-            log.warn("Firebase idToken verification failed: {}", e.getMessage());
-            throw new BadRequestException("Invalid Firebase token. Please try again.");
+        if (phoneNumberExistsForOtherUser(phoneStorage, currentUser.getId())) {
+            throw new BadRequestException("This phone number is already registered to another account");
         }
+
+        phoneVerificationService.checkCode(phoneE164, otp);
+
+        currentUser.setPhoneNumber(phoneStorage);
+        currentUser.setPhoneVerified(true);
+        UserProfile profile = ensureProfile(currentUser);
+        if (currentUser.isEmailVerified()) {
+            profile.setOnboardingStep("STEP_4_COMPLETED");
+        } else {
+            profile.setOnboardingStep("STEP_3_VERIFY_PHONE");
+        }
+        userProfileRepository.save(profile);
+        userRepository.save(currentUser);
+        log.info("Phone verified for userId={} phone={}", currentUser.getId(), LogMasker.phone(phoneE164));
+        return Map.of(
+                "message", "Phone verified successfully",
+                "user", employeeAccessService.toEnrichedDto(currentUser)
+        );
+    }
+
+    private String requireAccountPhoneE164(User currentUser) {
+        if (currentUser == null || !PhoneNumberNormalizer.isEstablished(currentUser.getPhoneNumber())) {
+            throw new BadRequestException("Add a mobile number before requesting an SMS code.");
+        }
+        return normalizePhoneE164OrThrow(currentUser.getPhoneNumber());
     }
 
     public Map<String, String> resendVerificationOtp(String identifier) {
@@ -273,7 +280,7 @@ public class AuthService {
         boolean isEmail = identifier != null && identifier.contains("@");
         if (!isEmail) {
             throw new BadRequestException(
-                    "Phone SMS is handled by Firebase on the client. Resend from the verification UI.");
+                    "Phone SMS codes are sent from the verification screen.");
         }
         String otp = otpService.generateAndStore(
                 com.SocialPairly_Workflow_Manager.entity.AuthOtpCode.PURPOSE_EMAIL_VERIFY,

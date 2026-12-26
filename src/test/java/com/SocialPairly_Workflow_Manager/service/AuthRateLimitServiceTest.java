@@ -126,6 +126,23 @@ class AuthRateLimitServiceTest {
     }
 
     @Test
+    void phoneVerifySendUsesPasswordChangeMax() {
+        AuthRateLimitService limiter = new AuthRateLimitService(60_000L, 10, 5, 10, 10, 5, 5, 5, 10);
+        ReflectionTestUtils.setField(limiter, "passwordChangeSendOtpMax", 1);
+        limiter.check(AuthRateLimitService.ACTION_PHONE_VERIFY_SEND, "1.1.1.1", "9");
+        assertThrows(TooManyRequestsException.class,
+                () -> limiter.check(AuthRateLimitService.ACTION_PHONE_VERIFY_SEND, "1.1.1.1", "9"));
+    }
+
+    @Test
+    void phoneVerifyCheckUsesDeleteVerifyMax() {
+        AuthRateLimitService limiter = new AuthRateLimitService(60_000L, 10, 5, 10, 10, 5, 5, 5, 1);
+        limiter.check(AuthRateLimitService.ACTION_PHONE_VERIFY_CHECK, "1.1.1.1", "9");
+        assertThrows(TooManyRequestsException.class,
+                () -> limiter.check(AuthRateLimitService.ACTION_PHONE_VERIFY_CHECK, "1.1.1.1", "9"));
+    }
+
+    @Test
     void phoneChangeVerifyDisabledWhenDeleteVerifyMaxIsZero() {
         AuthRateLimitService limiter = new AuthRateLimitService(60_000L, 10, 5, 10, 10, 5, 5, 5, 0);
         assertDoesNotThrow(() -> limiter.check(AuthRateLimitService.ACTION_PHONE_CHANGE_VERIFY, "1.1.1.1", "9"));

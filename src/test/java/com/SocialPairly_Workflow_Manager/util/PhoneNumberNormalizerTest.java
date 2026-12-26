@@ -16,7 +16,7 @@ class PhoneNumberNormalizerTest {
     }
 
     @Test
-    void shouldNormalizeToE164ForFirebase() {
+    void shouldNormalizeToE164ForSms() {
         assertEquals("+919876543210", PhoneNumberNormalizer.toE164("9876543210", "+91"));
         assertEquals("+919876543210", PhoneNumberNormalizer.toE164("+91-9876543210", "+91"));
         assertEquals("+17372508034", PhoneNumberNormalizer.toE164("+1 737-250-8034", "+91"));

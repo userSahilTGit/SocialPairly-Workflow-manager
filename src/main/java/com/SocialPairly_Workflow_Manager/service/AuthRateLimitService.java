@@ -28,6 +28,8 @@ public class AuthRateLimitService {
     public static final String ACTION_PASSWORD_CHANGE_VERIFY_OTP = "password-change-verify-otp";
     public static final String ACTION_PHONE_CHANGE_SEND_OTP = "phone-change-send-otp";
     public static final String ACTION_PHONE_CHANGE_VERIFY = "phone-change-verify";
+    public static final String ACTION_PHONE_VERIFY_SEND = "phone-verify-send";
+    public static final String ACTION_PHONE_VERIFY_CHECK = "phone-verify-check";
 
     @Value("${app.rate-limit.password-change-send-otp-max:5}")
     private int passwordChangeSendOtpMax = 5;
@@ -64,9 +66,11 @@ public class AuthRateLimitService {
         Integer max;
         if (ACTION_PASSWORD_CHANGE_SEND_OTP.equals(action)
                 || ACTION_PASSWORD_CHANGE_VERIFY_OTP.equals(action)
-                || ACTION_PHONE_CHANGE_SEND_OTP.equals(action)) {
+                || ACTION_PHONE_CHANGE_SEND_OTP.equals(action)
+                || ACTION_PHONE_VERIFY_SEND.equals(action)) {
             max = passwordChangeSendOtpMax;
-        } else if (ACTION_PHONE_CHANGE_VERIFY.equals(action)) {
+        } else if (ACTION_PHONE_CHANGE_VERIFY.equals(action)
+                || ACTION_PHONE_VERIFY_CHECK.equals(action)) {
             max = limits.get(ACTION_DELETE_VERIFY);
         } else {
             max = limits.get(action);

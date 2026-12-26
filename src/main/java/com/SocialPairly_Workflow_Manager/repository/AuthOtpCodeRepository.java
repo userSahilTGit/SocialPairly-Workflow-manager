@@ -32,7 +32,10 @@ public interface AuthOtpCodeRepository extends JpaRepository<AuthOtpCode, Long> 
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 
-    @Modifying(clearAutomatically = true)
+    // Flush first so a password/phone change in the same transaction is written
+    // before this persistence-context clear. Without the flush, reset reports
+    // success while the old password hash stays in the database.
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE AuthOtpCode o
             SET o.consumedAt = :now
