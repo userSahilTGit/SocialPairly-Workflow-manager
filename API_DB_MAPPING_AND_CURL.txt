@@ -1,0 +1,2701 @@
+SocialPairly — API endpoints that perform database actions
+================================================================
+Generated: 2026-12-27
+Scope: SocialPairly-UI (frontend) + SocialPairly-Workflow-manager (backend)
+Database: MySQL  (local default: socialpairly_test)
+API base: http://localhost:9035
+
+The UI has no database of its own. Every DB query is executed by Workflow-manager
+when an HTTP API is called. This file maps each API to:
+  1) the endpoint
+  2) the table(s) and column(s) it reads or writes
+  3) the SQL-style action (SELECT / INSERT / UPDATE / DELETE)
+  4) a ready curl command
+
+HOW TO READ EACH ENTRY
+----------------------
+ENDPOINT : HTTP method + path
+AUTH     : PUBLIC | USER | ADMIN
+DB       : YES (READ) | YES (WRITE) | YES (READ+WRITE) | NO
+Then each table block:
+  TABLE   : physical MySQL table
+  ACTION  : SELECT / INSERT / UPDATE / DELETE
+  COLUMNS : columns read or written
+Then the curl command for that API.
+
+AUTH TOKENS USED IN CURLS
+-------------------------
+  {{userToken}}   member JWT from POST /api/auth/login or /api/auth/register
+  {{adminToken}}  admin JWT from POST /api/auth/login as admin@socialpairly.com
+Replace placeholders before sending:
+  USER_ID, EVENT_ID, MEDIA_ID, DOCUMENT_ID, PLAN_ID, QUESTION_ID,
+  REFUND_ID, UPGRADE_ID, SUB_ID, REQUEST_ID, NOTIFICATION_ID,
+  CALLBACK_ID, EMPLOYEE_ID, TARGET_USER_ID, ENTRY_CODE, SESSION_ID,
+  PASTE_OTP, UNIQUE, OWNER_ID
+
+CROSS-CUTTING DB ACCESS (applies to almost every authenticated API)
+------------------------------------------------------------------
+1) JWT filter / CurrentUserService
+   TABLE   : users_details
+   ACTION  : SELECT
+   COLUMNS : id, email, password, role, account_disabled, account_locked_until
+             (and the rest of the User row when CurrentUserService loads the user)
+
+2) Admin dashboard RBAC (DashboardAccessInterceptor on /api/admin/** and /api/plans/admin/**)
+   TABLE   : staff_role_assignments
+   ACTION  : SELECT
+   COLUMNS : email, user_id, role_code, is_active
+   TABLE   : role_dashboard_access
+   ACTION  : SELECT
+   COLUMNS : role_code, dashboard_key, can_access
+   Dashboard keys by path:
+     /api/admin/stats, /api/admin/users          -> DASHBOARD
+     /api/admin/identity-documents               -> IDENTITY_DOCS
+     /api/admin/media                            -> MODERATION
+     /api/admin/questions                        -> QUESTIONS
+     /api/admin/events                           -> EVENTS
+     /api/admin/payments, refunds, upgrades      -> FINANCE
+     /api/admin/subscriptions, /api/plans/admin  -> PLANS
+     /api/admin/customer-support, callback-alerts -> CUSTOMER_SUPPORT
+     /api/admin/ratings                          -> RATINGS
+     /api/admin/access                           -> ROLE_ACCESS
+
+3) Login / register / GET /api/users/me may also WRITE:
+   TABLE   : staff_role_assignments  (link user_id, auto-assign @socialpairly.com)
+   TABLE   : users_details           (sync coarse role ADMIN/USER)
+
+OTP WRITES (shared by several auth/user APIs)
+---------------------------------------------
+TABLE   : auth_otp_codes
+COLUMNS : id, purpose, identifier, code_hash, expires_at, verified,
+          consumed_at, attempt_count, created_at
+Purposes: EMAIL_VERIFY, PASSWORD_RESET, ACCOUNT_DELETE, PASSWORD_CHANGE,
+          PHONE_CHANGE, PHONE_VERIFY
+
+TABLE CATALOG (current JPA entities)
+------------------------------------
+users_details
+user_profiles_details
+educations
+user_personality_profile
+user_identity_background
+user_life_profile
+user_identity_compliance
+user_identity_compliance_blobs
+ref_countries
+auth_otp_codes
+login_security_events
+questions
+question_options
+user_answers
+plans
+payments
+subscriptions
+plan_upgrade_request
+refunds
+bank_details
+event_details
+event_participants
+event_reactions
+user_event_notifications
+user_media
+video_access_requests
+app_ratings
+support_callback_requests
+staff_inbox_notifications
+staff_role_assignments
+role_dashboard_access
+
+NOTE: Older SQL files (identity_page1_mysql.sql) created split tables such as
+user_current_residence, user_languages, user_career_profile. Current code stores
+that data in the consolidated tables user_identity_background and user_life_profile.
+
+================================================================
+0. TOKEN HELPERS (run these first)
+================================================================
+
+0.1 Login member  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"PASTE_MEMBER_EMAIL\",\"password\":\"Passw0rd!\",\"rememberMe\":false}"
+
+0.2 Login admin  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"admin@socialpairly.com\",\"password\":\"Admin@123\",\"rememberMe\":false}"
+
+0.3 Register member  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/register" --header "Content-Type: application/json" --data-raw "{\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"middleName\":null,\"email\":\"curl.tester.UNIQUE@example.com\",\"phoneNumber\":\"+919700009999\",\"password\":\"Passw0rd!\",\"confirmPassword\":\"Passw0rd!\",\"address\":\"123 Main St\",\"is18OrOlder\":true,\"termsAccepted\":true,\"privacyAccepted\":true,\"identityConsent\":true,\"marketingConsent\":false}"
+
+
+================================================================
+1. AUTH
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/auth/phone-country-codes
+AUTH     : PUBLIC
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : ref_countries
+ACTION  : SELECT
+COLUMNS : code, name, phone_code, phone_national_length, active
+FILTER  : active = true AND phone_code IS NOT NULL
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/auth/phone-country-codes"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/register
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, phone_number
+NOTES   : uniqueness check
+
+TABLE   : users_details
+ACTION  : INSERT
+COLUMNS : first_name, last_name, middle_name, email, phone_number, password,
+          address, role, profile_completed, is_18_or_older, terms_accepted,
+          privacy_accepted, identity_consent, marketing_consent,
+          email_verified, phone_verified, user_tokens, created_at, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : INSERT
+COLUMNS : user_id, onboarding_step (= STEP_1_ACCOUNT), created_at, updated_at
+NOTES   : cascade from User.profile
+
+TABLE   : staff_role_assignments
+ACTION  : SELECT / INSERT / UPDATE
+COLUMNS : email, user_id, role_code, is_active, assignment_source
+NOTES   : applyEmployeeAccessOnAuth for @socialpairly.com emails
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=EMAIL_VERIFY, identifier=email, code_hash, expires_at,
+          verified, consumed_at, attempt_count, created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/register" --header "Content-Type: application/json" --data-raw "{\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"middleName\":null,\"email\":\"curl.tester.UNIQUE@example.com\",\"phoneNumber\":\"+919700009999\",\"password\":\"Passw0rd!\",\"confirmPassword\":\"Passw0rd!\",\"address\":\"123 Main St\",\"is18OrOlder\":true,\"termsAccepted\":true,\"privacyAccepted\":true,\"identityConsent\":true,\"marketingConsent\":false}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/login
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, phone_number, password, account_disabled, account_locked_until,
+          failed_login_attempts, email_verified, role
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end
+NOTES   : resolve lock/disable security tier
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : failed_login_attempts, account_locked_until, account_disabled,
+          disabled_at, updated_at
+NOTES   : success resets attempts; failure increments / may lock or disable
+
+TABLE   : login_security_events
+ACTION  : INSERT  (and SELECT counts of ACCOUNT_LOCKED)
+COLUMNS : user_id, identifier, event_type, security_tier, client_ip, details, created_at
+EVENT TYPES: LOGIN_SUCCESS, FAILED_LOGIN, ACCOUNT_LOCKED, ACCOUNT_DISABLED,
+             LOCK_EXPIRED_CLEARED
+
+TABLE   : staff_role_assignments / users_details
+ACTION  : SELECT / UPDATE
+NOTES   : applyEmployeeAccessOnAuth after successful login
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"admin@socialpairly.com\",\"password\":\"Admin@123\",\"rememberMe\":false}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/logout
+AUTH     : PUBLIC path (send the JWT to revoke)
+DB       : NO  (JWT blacklist is in-memory ConcurrentHashMap)
+------------------------------------------------------------------------
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/logout" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/forgot-password/send-otp
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE) when the identifier matches an account
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, phone_number, id
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=PASSWORD_RESET, identifier, code_hash, expires_at,
+          verified, consumed_at, attempt_count, created_at
+NOTES   : unknown identifier returns the same message and writes nothing
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/send-otp" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/forgot-password/verify-otp
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, phone_number
+
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE
+COLUMNS : purpose, identifier, code_hash, expires_at, verified, consumed_at, attempt_count
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/verify-otp" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/forgot-password/reset
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : auth_otp_codes
+ACTION  : SELECT then UPDATE
+COLUMNS : purpose=PASSWORD_RESET, identifier, verified, expires_at, code_hash, consumed_at
+
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : password, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/reset" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\",\"newPassword\":\"NewPass1!\",\"confirmPassword\":\"NewPass1!\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/verify-email
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : email, email_verified, updated_at
+
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE
+COLUMNS : purpose=EMAIL_VERIFY, identifier, code_hash, verified, consumed_at, attempt_count
+
+TABLE   : user_profiles_details
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : user_id, onboarding_step (= STEP_4_COMPLETED), updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/verify-email" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/verify-phone
+AUTH     : PUBLIC
+DB       : NO  (always 400; use /api/auth/phone-verification/*)
+------------------------------------------------------------------------
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/verify-phone" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"+919700001112\",\"otp\":\"1234\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/phone-verification/send
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, phone_number
+NOTES   : SMS is sent by Twilio Verify / console provider; OTP is not stored in MySQL
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/phone-verification/send" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/phone-verification/check
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : phone_number, phone_verified, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : user_id, onboarding_step (STEP_4_COMPLETED or STEP_3_VERIFY_PHONE), updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/phone-verification/check" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/resend-verification
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, phone_number, id
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=EMAIL_VERIFY, identifier, code_hash, expires_at, verified, consumed_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/resend-verification" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/apple
+AUTH     : PUBLIC
+DB       : NO  (currently 501)
+------------------------------------------------------------------------
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/apple" --header "Content-Type: application/json" --data-raw "{\"idToken\":\"APPLE_IDENTITY_TOKEN\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/auth/google
+AUTH     : PUBLIC
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email, account_disabled, account_locked_until, email_verified
+
+TABLE   : users_details
+ACTION  : INSERT  (only if email is new)
+COLUMNS : email, first_name, last_name, role, profile_completed, phone_number
+          (oauth: placeholder), password (empty), email_verified, phone_verified,
+          user_tokens, created_at, updated_at
+
+TABLE   : users_details
+ACTION  : UPDATE  (existing user, if Google email is verified)
+COLUMNS : email_verified, updated_at
+
+TABLE   : subscriptions / login_security_events / staff_role_assignments
+ACTION  : SELECT / INSERT / UPDATE
+NOTES   : same lock checks and employee-role sync as password login
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/auth/google" --header "Content-Type: application/json" --data-raw "{\"idToken\":\"GOOGLE_ID_TOKEN\",\"rememberMe\":false}"
+
+
+================================================================
+2. USERS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/users/me
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : all user columns for the JWT email
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, plan_id, status, current_period_start, current_period_end
+
+TABLE   : payments
+ACTION  : SELECT + UPDATE
+COLUMNS : subscription_id, status, tokens_credited
+NOTES   : ensureSubscriptionTokensCredited may mark tokens_credited=true
+
+TABLE   : users_details
+ACTION  : UPDATE  (only if uncredited succeeded payments exist)
+COLUMNS : user_tokens, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : SELECT
+COLUMNS : user_id and profile fields used by UserDto
+
+TABLE   : staff_role_assignments / role_dashboard_access
+ACTION  : SELECT / possible UPDATE
+COLUMNS : email, user_id, role_code, is_active, dashboard_key, can_access
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/users/me" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/users/me/phone/send-otp
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, phone_number
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=PHONE_CHANGE, identifier=email, code_hash, expires_at, verified, consumed_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/users/me/phone/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/users/me/phone
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : phone_number (self + uniqueness vs other users)
+
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE   (only when replacing an existing number)
+COLUMNS : purpose=PHONE_CHANGE, identifier, code_hash, verified, consumed_at, attempt_count
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : phone_number, phone_verified (= false), updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/users/me/phone" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"phoneNumber\":\"+919700001113\",\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/users/me/password/send-otp
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=PASSWORD_CHANGE, identifier=email, code_hash, expires_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/users/me/password/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/users/me/password/verify-otp
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email
+
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE
+COLUMNS : purpose=PASSWORD_CHANGE, identifier, code_hash, verified, attempt_count, consumed_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/users/me/password/verify-otp" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/users/me/password
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : password, updated_at
+
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE   (when otp is supplied)
+COLUMNS : purpose=PASSWORD_CHANGE, identifier, verified, consumed_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/users/me/password" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"currentPassword\":\"Passw0rd!\",\"newPassword\":\"NewPass1!\",\"confirmPassword\":\"NewPass1!\",\"otp\":\"PASTE_OTP\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/users/me/delete/send-otp
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, role
+
+TABLE   : auth_otp_codes
+ACTION  : UPDATE then INSERT
+COLUMNS : purpose=ACCOUNT_DELETE, identifier=email, code_hash, expires_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/users/me/delete/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/users/me
+AUTH     : USER
+DB       : YES (READ+WRITE)  Destructive
+------------------------------------------------------------------------
+TABLE   : auth_otp_codes
+ACTION  : SELECT + UPDATE
+COLUMNS : purpose=ACCOUNT_DELETE, identifier, code_hash, verified, consumed_at
+
+TABLE   : video_access_requests     ACTION: DELETE  COLUMNS: requester_id, owner_id
+TABLE   : user_media                ACTION: DELETE  COLUMNS: user_id (and media_data blob)
+TABLE   : event_participants        ACTION: DELETE  COLUMNS: user_id
+TABLE   : user_personality_profile  ACTION: DELETE  COLUMNS: user_id
+TABLE   : bank_details              ACTION: DELETE  COLUMNS: user_id
+TABLE   : plan_upgrade_request      ACTION: DELETE  COLUMNS: user_id
+TABLE   : refunds                   ACTION: DELETE  COLUMNS: user_id
+TABLE   : payments                  ACTION: DELETE  COLUMNS: user_id
+TABLE   : subscriptions             ACTION: DELETE  COLUMNS: user_id
+TABLE   : user_answers              ACTION: DELETE  COLUMNS: user_id
+TABLE   : educations                ACTION: DELETE  COLUMNS: profile_id  (cascade from profile)
+TABLE   : user_profiles_details     ACTION: DELETE  COLUMNS: user_id
+TABLE   : users_details             ACTION: DELETE  COLUMNS: id
+NOTES   : identity tables with ON DELETE CASCADE (user_identity_background,
+          user_life_profile, user_identity_compliance, blobs) are removed with the user row.
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/users/me" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"otp\":\"PASTE_OTP\"}"
+
+
+================================================================
+3. IDENTITY ONBOARDING
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/onboarding/identity
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details                 ACTION: SELECT  COLUMNS: name_*, email, phones, preferred_contact_method, best_time_to_contact, legal_name_*
+TABLE   : user_profiles_details         ACTION: SELECT  COLUMNS: date_of_birth, pronouns, gender, gender_shown_to_matches, onboarding_step, identity_page1_completed_at, show_verification_badge, income_range_share_preference
+TABLE   : educations                    ACTION: SELECT  COLUMNS: profile_id, institution, degree, field_of_study, start_year, start_month, end_year, graduation_month, education_level, city, country_code, currently_studying, honors, show_institution_publicly, verification_document_id
+TABLE   : user_identity_background      ACTION: SELECT  COLUMNS: residence, nationality, immigration, JSON preferred_relocate_locations / previous_addresses / additional_nationalities / languages / preferred_future_countries
+TABLE   : user_life_profile             ACTION: SELECT  COLUMNS: relationship, family, career, financial, safety, civil judgment columns
+TABLE   : user_identity_compliance      ACTION: SELECT  COLUMNS: provider, session_id, overall_status, name_status, age_status, photo_status, ssn, id_document_type, id_document_number, dl_front_blob_id, dl_back_blob_id, documents_meta, consents
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/onboarding/identity" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/onboarding/identity
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : name_prefix, first_name, middle_name, last_name, name_suffix,
+          preferred_name, secondary_email, phone_number, phone_verified,
+          secondary_phone, home_phone, preferred_contact_method,
+          best_time_to_contact, legal_name_change_used, legal_name_changed_at,
+          is_18_or_older, address, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : INSERT/UPDATE
+COLUMNS : date_of_birth, pronouns, gender, gender_shown_to_matches,
+          onboarding_step, identity_page1_completed_at,
+          income_range_share_preference, employer_name_publicly_allowed,
+          location_city, location_country, occupation, updated_at
+
+TABLE   : ref_countries
+ACTION  : SELECT
+COLUMNS : code, name, postal_regex
+NOTES   : postal validation and country-name lookup when residence is saved
+
+TABLE   : educations
+ACTION  : DELETE old rows for profile_id, then INSERT new rows
+COLUMNS : profile_id, institution, degree, field_of_study, start_year, start_month,
+          end_year, graduation_month, education_level, city, country_code,
+          currently_studying, honors, show_institution_publicly, verification_document_id
+
+TABLE   : user_identity_background
+ACTION  : INSERT/UPDATE
+COLUMNS : line1, line2, unit, city, state_region, postal_code, country_code,
+          residence_type, move_in_month, move_in_year, willing_to_relocate,
+          event_travel_radius_miles, country_of_birth, primary_nationality,
+          country_of_citizenship, current_country_of_residence, residency_category,
+          international_relocation_pref, future_sponsorship_required,
+          open_to_partner_abroad, preferred_relocate_locations (JSON),
+          previous_addresses (JSON), additional_nationalities (JSON),
+          languages (JSON), preferred_future_countries (JSON), updated_at
+
+TABLE   : user_life_profile
+ACTION  : INSERT/UPDATE
+COLUMNS : marital_status, previous_marriages_count, divorces_count, annulments_count,
+          currently_separated, divorce_finalized, most_recent_divorce_year,
+          co_parenting, unresolved_commitments, relationship_model_pref,
+          has_children, children_count, children_live_with_user, custody_arrangement,
+          future_children_pref, open_to_partner_with_children,
+          preferred_future_children_count, adoption_pref, foster_pref, elder_care,
+          other_dependents, pets_info, child_age_ranges (JSON),
+          employment_status, job_function, industry, seniority, company_size,
+          work_arrangement, work_schedule, self_employment_category,
+          years_in_profession, career_satisfaction, travel_frequency,
+          relocation_possibility, career_ambitions, work_life_balance_pref,
+          employer_name, employment_type, show_employer_publicly,
+          income_range, credit_score_range, savings_range, housing_status,
+          general_debt_range, student_loan_range, financial_goals, savings_habits,
+          spending_style, budget_consciousness, joint_finance_pref,
+          separate_finance_pref, household_contribution_expectation,
+          extended_family_support_pref, criminal_conviction, pending_criminal_cases,
+          protective_restraining_order, dv_stalking_sexual_offense,
+          government_offender_registry, safety_jurisdiction, safety_approx_year,
+          safety_case_resolved, safety_explanation, has_judgment, civil_categories,
+          civil_jurisdiction, civil_approx_year, civil_resolved, civil_explanation,
+          updated_at
+
+TABLE   : user_identity_compliance
+ACTION  : INSERT/UPDATE
+COLUMNS : ssn (encrypted), id_document_type, id_document_number (encrypted),
+          audit_events (JSON), updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/onboarding/identity" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"SAVE_LATER\",\"namePrefix\":\"Mr.\",\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"preferredName\":\"Curl\",\"dateOfBirth\":\"1995-06-15\",\"pronouns\":\"He/Him\",\"gender\":\"Man\",\"genderShownToMatches\":\"MATCHES\",\"primaryPhone\":\"+919700001112\",\"preferredContactMethod\":\"EMAIL\",\"bestTimeToContact\":\"EVENING\",\"currentResidence\":{\"line1\":\"123 Main St\",\"city\":\"Austin\",\"stateRegion\":\"TX\",\"postalCode\":\"78701\",\"countryCode\":\"US\",\"residenceType\":\"RENT\",\"willingToRelocate\":\"MAYBE\"},\"nationality\":{\"countryOfBirth\":\"US\",\"primaryNationality\":\"US\",\"countryOfCitizenship\":\"US\",\"languages\":[{\"languageCode\":\"en\",\"proficiency\":\"NATIVE\"}]},\"relationship\":{\"maritalStatus\":\"NEVER_MARRIED\"},\"family\":{\"hasChildren\":\"NO\",\"futureChildrenPref\":\"YES\"}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/onboarding/identity/reference-data
+AUTH     : USER
+DB       : YES (READ)  first call / cache miss
+------------------------------------------------------------------------
+TABLE   : ref_countries
+ACTION  : SELECT
+COLUMNS : code, name, postal_regex, phone_code, active
+FILTER  : active = true
+NOTES   : result is cached in memory after the first load
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/onboarding/identity/reference-data" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/onboarding/identity/documents
+AUTH     : USER
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance
+ACTION  : INSERT/UPDATE
+COLUMNS : user_id, documents_meta (JSON), dl_front_blob_id, dl_back_blob_id,
+          audit_events (JSON), updated_at
+
+TABLE   : user_identity_compliance_blobs
+ACTION  : INSERT
+COLUMNS : compliance_id, doc_purpose, content_type, file_size_kb,
+          storage_blob (encrypted LONGBLOB), created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/documents" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/id.jpg" --form "docPurpose=DL_FRONT"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/onboarding/identity/documents/{id}/stream
+AUTH     : USER (owner or admin)
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance_blobs
+ACTION  : SELECT
+COLUMNS : id, compliance_id, doc_purpose, content_type, storage_blob
+
+TABLE   : user_identity_compliance
+ACTION  : SELECT + UPDATE
+COLUMNS : id, user_id, audit_events (JSON append DOCUMENT_VIEW or ADMIN_SAFETY_VIEW), updated_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/onboarding/identity/documents/DOCUMENT_ID/stream" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/onboarding/identity/verification/start
+AUTH     : USER
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance
+ACTION  : INSERT/UPDATE
+COLUMNS : user_id, provider, session_id, overall_status, audit_events, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/start" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/onboarding/identity/verification/selfie
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance
+ACTION  : SELECT + UPDATE
+COLUMNS : photo_status, overall_status, dl_front_blob_id, audit_events, updated_at
+
+TABLE   : user_identity_compliance_blobs
+ACTION  : SELECT
+COLUMNS : id, doc_purpose, compliance_id
+
+TABLE   : user_profiles_details
+ACTION  : UPDATE
+COLUMNS : identity_photo_verification_status, show_verification_badge, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/selfie" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"documentId\":DOCUMENT_ID,\"faceMatchConfirmed\":true}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/onboarding/identity/verification/webhook
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance
+ACTION  : SELECT + UPDATE
+COLUMNS : session_id, overall_status, photo_status, name_status, age_status,
+          audit_events, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/webhook" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"sessionId\":\"SESSION_ID\",\"status\":\"VERIFIED\",\"photoStatus\":\"PASS\",\"nameStatus\":\"PASS\",\"ageStatus\":\"PASS\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/onboarding/identity/background-consent
+AUTH     : USER
+DB       : NO  (Phase 1 always returns 400)
+------------------------------------------------------------------------
+CURL:
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/background-consent" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accepted\":true,\"documentVersion\":\"BG_SCREEN_V1\"}"
+
+
+================================================================
+4. PERSONALITY
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/onboarding/personality
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_personality_profile
+ACTION  : SELECT
+COLUMNS : headline, about_story, friend_descriptors, proud_of, life_philosophy,
+          personality_traits, interests_hobbies, lifestyle_notes,
+          relationship_goals, first_date_prefs, ideal_partner, extended_family
+
+TABLE   : user_profiles_details
+ACTION  : SELECT
+COLUMNS : religion, preferred_religion, onboarding_step
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/onboarding/personality" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/onboarding/personality
+AUTH     : USER
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : user_personality_profile
+ACTION  : INSERT/UPDATE
+COLUMNS : user_id, headline, about_story, friend_descriptors (JSON), proud_of,
+          life_philosophy, personality_traits (JSON), interests_hobbies,
+          lifestyle_notes, relationship_goals, first_date_prefs, ideal_partner,
+          extended_family, created_at, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : INSERT/UPDATE
+COLUMNS : religion, preferred_religion, about_me, onboarding_step, updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/onboarding/personality" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"SAVE_LATER\",\"headline\":\"Looking for genuine connection\",\"aboutStory\":\"I enjoy hiking, cooking, and quiet weekends.\",\"friendDescriptors\":[\"loyal\",\"curious\"],\"proudOf\":\"Building things\",\"lifePhilosophy\":\"Kindness first\",\"personalityTraits\":[\"introvert\",\"adventurous\"],\"interestsHobbies\":\"Hiking, jazz\",\"lifestyleNotes\":\"Early sleeper\",\"relationshipGoals\":\"Long-term\",\"firstDatePrefs\":\"Coffee\",\"idealPartner\":\"Kind and curious\",\"extendedFamily\":\"Close\",\"religion\":\"Agnostic\",\"preferredReligion\":\"Open to all\"}"
+
+
+================================================================
+5. PROFILE
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/profile
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : user row for JWT email
+
+TABLE   : user_profiles_details
+ACTION  : SELECT
+COLUMNS : profile_photo_url, about_me, occupation, lifestyle, location_city,
+          location_country, latitude, longitude, date_of_birth, gender,
+          religion, preferred_religion, interests, pronouns, verification flags
+
+TABLE   : educations
+ACTION  : SELECT
+COLUMNS : profile_id and education fields
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/profile" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/profile/completion
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_profiles_details   ACTION: SELECT  COLUMNS: profile_photo_url, about_me, occupation, lifestyle, interests, location_city, location_country, date_of_birth, gender
+TABLE   : educations              ACTION: SELECT  COLUMNS: institution
+TABLE   : questions               ACTION: SELECT  COLUMNS: id, active, required
+TABLE   : user_answers            ACTION: SELECT  COLUMNS: user_id, question_id, answer_value
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/profile/completion" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/profile
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_profiles_details
+ACTION  : INSERT/UPDATE
+COLUMNS : about_me, occupation, lifestyle, location_city, location_country,
+          latitude, longitude, date_of_birth, gender, religion,
+          preferred_religion, interests (JSON), updated_at
+
+TABLE   : educations
+ACTION  : DELETE existing for profile_id, then INSERT
+COLUMNS : profile_id, institution, degree, field_of_study, start_year, end_year
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : profile_completed (= true), updated_at
+
+TABLE   : event_details
+ACTION  : SELECT
+COLUMNS : status, enrollment_type, venue_latitude, venue_longitude, notify_radius_miles, event_date
+NOTES   : if lat/lng saved, enrollUserIntoMatchingOpenEvents may run
+
+TABLE   : event_participants
+ACTION  : INSERT
+COLUMNS : event_id, user_id, rsvp_status=pending, verification_status, invited_via=RADIUS, assigned_at
+
+TABLE   : user_event_notifications
+ACTION  : INSERT/UPDATE
+COLUMNS : user_id, event_id, kind=EVENT_INVITE, title, body, seen, dismissed, created_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/profile" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"aboutMe\":\"Hello from SocialPairly\",\"occupation\":\"Engineer\",\"lifestyle\":\"Active\",\"locationCity\":\"Austin\",\"locationCountry\":\"US\",\"latitude\":30.2672,\"longitude\":-97.7431,\"dateOfBirth\":\"1995-06-15\",\"gender\":\"Man\",\"religion\":\"Agnostic\",\"preferredReligion\":\"Open to all\",\"interests\":[\"hiking\",\"music\"],\"educations\":[{\"institution\":\"UT Austin\",\"degree\":\"BS\",\"fieldOfStudy\":\"CS\",\"startYear\":2013,\"endYear\":2017}]}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/profile/photo
+AUTH     : USER
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : INSERT or UPDATE
+COLUMNS : user_id, media_data (LONGBLOB), media_type, file_size_kb, content_hash,
+          status, rejection_reason, is_cover, media_category=PRIMARY,
+          privacy_mode, requires_access_approval, created_at, updated_at
+
+TABLE   : user_profiles_details
+ACTION  : INSERT/UPDATE
+COLUMNS : profile_photo_url, updated_at
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : updated_at  (user row saved after profile photo URL is set)
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/profile/photo" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/photo.jpg"
+
+
+================================================================
+6. QUESTIONS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/questions
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : questions
+ACTION  : SELECT
+COLUMNS : id, question_text, type, category, required, active, created_at
+FILTER  : active = true
+
+TABLE   : question_options
+ACTION  : SELECT
+COLUMNS : question_id, option_text, display_order
+
+TABLE   : user_answers
+ACTION  : SELECT
+COLUMNS : user_id, question_id, answer_value
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/questions" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/questions/answers
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : questions
+ACTION  : SELECT
+COLUMNS : id, type, required, question_text
+
+TABLE   : user_answers
+ACTION  : INSERT or UPDATE
+COLUMNS : user_id, question_id, answer_value, created_at, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/questions/answers" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "[{\"questionId\":1,\"answerValue\":\"Excellent\"}]"
+
+
+================================================================
+7. PLANS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/plans
+AUTH     : PUBLIC
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : id, plan_name, plan_type, duration_days, amount, description,
+          tokens_included, community_posts, sub_badge_tag, is_featured,
+          is_active, created_at
+FILTER  : is_active = true
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/plans"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/plans/admin/all
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : all plan columns (active and inactive)
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/plans/admin/all" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/plans/admin
+AUTH     : ADMIN
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : plans
+ACTION  : INSERT
+COLUMNS : plan_name, plan_type, duration_days, amount, description,
+          tokens_included, community_posts, sub_badge_tag, is_featured,
+          is_active, created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/plans/admin" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"planName\":\"Curl Test Plan\",\"planType\":\"MONTHLY\",\"durationDays\":30,\"amount\":9.99,\"tokensIncluded\":\"10\",\"communityPosts\":\"1\",\"subBadgeTag\":\"TEST\",\"description\":\"Temporary plan for curl verification\",\"isActive\":true,\"isFeatured\":false}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/plans/admin/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : plans
+ACTION  : SELECT + UPDATE
+COLUMNS : plan_name, plan_type, duration_days, amount, description,
+          tokens_included, community_posts, sub_badge_tag, is_featured, is_active
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/plans/admin/PLAN_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"planName\":\"Curl Test Plan\",\"planType\":\"MONTHLY\",\"durationDays\":30,\"amount\":9.99,\"tokensIncluded\":\"10\",\"communityPosts\":\"1\",\"subBadgeTag\":\"TEST\",\"description\":\"Temporary plan for curl verification\",\"isActive\":true,\"isFeatured\":false}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/plans/admin/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : plans
+ACTION  : SELECT + DELETE
+COLUMNS : id  (row removed)
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/plans/admin/PLAN_ID" --header "Authorization: Bearer {{adminToken}}"
+
+
+================================================================
+8. PAYMENT
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/payment/checkout
+AUTH     : USER
+DB       : YES (READ)   Stripe session is created outside MySQL
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end
+NOTES   : reject if an active subscription already exists
+
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : id, plan_name, amount, duration_days, tokens_included
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/payment/checkout" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"amount\":1499,\"quantity\":1,\"name\":\"Ultimate Welcome Pass\",\"currency\":\"usd\",\"planId\":2}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/payment/confirm-session
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details     ACTION: SELECT  COLUMNS: id
+TABLE   : plans             ACTION: SELECT  COLUMNS: id, duration_days, tokens_included, plan_name
+
+TABLE   : subscriptions
+ACTION  : SELECT + INSERT
+COLUMNS : user_id, plan_id, stripe_customer_id, stripe_subscription_id,
+          status=active, current_period_start, current_period_end,
+          cancel_at_period_end, created_at, updated_at
+
+TABLE   : payments
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : user_id, subscription_id, stripe_payment_intent_id, stripe_charge_id,
+          amount, amount_refunded, currency, status, receipt_url, method,
+          tokens_credited, created_at, updated_at
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+NOTES   : credit plan tokens once; then payments.tokens_credited = true
+
+If checkoutType=upgrade, also (credits extra_token only, not full plan tokens):
+TABLE   : plan_upgrade_request
+ACTION  : SELECT + UPDATE
+COLUMNS : status, action, payment_id, extra_token, updated_at
+TABLE   : subscriptions
+ACTION  : UPDATE
+COLUMNS : status, canceled_at, cancel_at_period_end
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+NOTES   : add plan_upgrade_request.extra_token to the wallet when extra_token > 0
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/payment/confirm-session" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"sessionId\":\"cs_test_PASTE_AFTER_CHECKOUT\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/payment/latest-status
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : payments
+ACTION  : SELECT
+COLUMNS : user_id, status, amount, currency, created_at
+FILTER  : latest payment in last 24 hours
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/payment/latest-status" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/payment/webhook
+AUTH     : PUBLIC (Stripe-Signature)
+DB       : YES (WRITE) for checkout.session.completed and payment_intent.payment_failed
+------------------------------------------------------------------------
+Same writes as confirm-session for checkout.session.completed.
+
+For payment_intent.payment_failed:
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id
+
+TABLE   : payments
+ACTION  : SELECT + INSERT
+COLUMNS : user_id, stripe_payment_intent_id, stripe_charge_id, amount, currency,
+          status=failed, method, created_at, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/payment/webhook" --header "Content-Type: application/json" --header "Stripe-Signature: t=TS,v1=HMAC" --data-raw "{\"id\":\"evt_test\",\"object\":\"event\",\"type\":\"checkout.session.completed\",\"data\":{\"object\":{}}}"
+
+
+================================================================
+9. SUBSCRIPTION / UPGRADE / REFUND
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/subscriptions/current
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, plan_id, status, current_period_start, current_period_end,
+          stripe_customer_id, stripe_subscription_id, cancel_at_period_end
+
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : plan_name, tokens_included, duration_days, amount
+
+TABLE   : payments
+ACTION  : SELECT + UPDATE
+COLUMNS : subscription_id, status, tokens_credited
+
+TABLE   : users_details
+ACTION  : UPDATE  (if tokens still uncredited)
+COLUMNS : user_tokens, updated_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/subscriptions/current" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/upgrades/current
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request
+ACTION  : SELECT
+COLUMNS : user_id, current_plan, upgrade_plan, reason, status, action,
+          extra_token, extra_amount, payment_id, created_at, updated_at
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : user_tokens
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/upgrades/current" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/upgrades/eligible-plans
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details     ACTION: SELECT  COLUMNS: user_tokens
+TABLE   : subscriptions     ACTION: SELECT  COLUMNS: user_id, plan_id, status, current_period_end
+TABLE   : plans             ACTION: SELECT  COLUMNS: id, plan_name, amount, tokens_included, description, is_active, duration_days
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/upgrades/eligible-plans" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/upgrades
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request
+ACTION  : SELECT + INSERT
+COLUMNS : user_id, current_plan, upgrade_plan, reason, status=Started,
+          action=Requested, extra_token, extra_amount, created_at, updated_at
+
+TABLE   : refunds
+ACTION  : SELECT
+COLUMNS : user_id, status
+NOTES   : block upgrade while a refund is active
+
+TABLE   : subscriptions / plans / users_details
+ACTION  : SELECT
+COLUMNS : active plan, upgrade plan, user_tokens
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/upgrades" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"upgradePlanId\":6,\"reason\":\"Need more tokens for events\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/upgrades/{id}/checkout
+AUTH     : USER
+DB       : YES (READ)   Stripe session only; DB writes happen on confirm/webhook
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request
+ACTION  : SELECT
+COLUMNS : id, user_id, status, action, extra_amount, upgrade_plan
+
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : plan_name, id
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/upgrades/UPGRADE_ID/checkout" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/refunds/current
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT
+COLUMNS : refund_id, payment_id, user_id, status, reason, action, slot, created_at
+
+TABLE   : payments
+ACTION  : SELECT
+COLUMNS : amount, amount_refunded
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/refunds/current" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/refunds
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + INSERT
+COLUMNS : payment_id, user_id, status=Initiated, reason, action=Requested, created_at
+
+TABLE   : plan_upgrade_request
+ACTION  : SELECT
+COLUMNS : user_id, status
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end, plan_id
+
+TABLE   : payments
+ACTION  : SELECT
+COLUMNS : subscription_id, status, amount
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/refunds" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"reason\":\"Event cancelled by organizer\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/refunds/{id}/slot
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : slot, action=Provided_Slot
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/refunds/REFUND_ID/slot" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"slot\":\"2026-12-30T15:30:00\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/refunds/{id}/bank-details
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : action=Provided_Bank_Details
+
+TABLE   : bank_details
+ACTION  : SELECT + INSERT
+COLUMNS : user_id, refund_id, account_number (encrypted), account_type,
+          account_holder_name (encrypted), aba_routing_number (encrypted),
+          bank_name, recipients_address (encrypted), created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/refunds/REFUND_ID/bank-details" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accountHolderName\":\"Curl Tester\",\"bankName\":\"Chase\",\"accountNumber\":\"123456789\",\"accountType\":\"CHECKING\",\"abaRoutingNumber\":\"021000021\",\"recipientsAddress\":\"123 Main St, Austin TX 78701\"}"
+
+
+================================================================
+10. MEMBER EVENTS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/home-state
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details              ACTION: SELECT  COLUMNS: user_tokens, phone_verified, email_verified, role
+TABLE   : user_profiles_details      ACTION: SELECT  COLUMNS: latitude, longitude, onboarding_step, date_of_birth, gender
+TABLE   : user_personality_profile   ACTION: SELECT  (profile-section completeness)
+TABLE   : event_details              ACTION: SELECT  COLUMNS: published OPEN events, venue lat/lng, token_cost, matching_opens_at
+TABLE   : event_participants         ACTION: SELECT + INSERT
+COLUMNS : event_id, user_id, rsvp_status, entry_code, invited_via, booked_at
+NOTES   : may auto-invite the member into matching OPEN events
+
+TABLE   : user_event_notifications
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : user_id, event_id, kind, title, body, seen, dismissed
+NOTES   : when matching is LIVE, invite notifications for non-enrolled users are dismissed
+          UPDATE user_event_notifications SET dismissed=true, seen=true WHERE event_id=? AND user_id IN (...)
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/home-state" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/my
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_participants
+ACTION  : SELECT
+COLUMNS : event_id, user_id, rsvp_status, entry_code, verification_status, booked_at
+
+TABLE   : event_details
+ACTION  : SELECT
+COLUMNS : title, venue_name, location, event_date, event_time, status, enrollment_type, token_cost
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/my" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/{eventId}/invitation
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_participants   ACTION: SELECT  COLUMNS: event_id, user_id, rsvp_status
+TABLE   : event_details        ACTION: SELECT  COLUMNS: event fields, status
+TABLE   : users_details        ACTION: SELECT  COLUMNS: participant names
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/invitation" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/events/{eventId}/rsvp
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_participants
+ACTION  : SELECT + UPDATE
+COLUMNS : rsvp_status (accepted|declined), entry_code, booked_at, booking_tokens_spent
+
+TABLE   : event_details
+ACTION  : SELECT
+COLUMNS : status, enrollment_type, token_cost, male_slot_limit, female_slot_limit
+
+TABLE   : users_details
+ACTION  : UPDATE  (on accept, if token_cost > 0)
+COLUMNS : user_tokens, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/rsvp" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accept\":true}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/events/{eventId}/book-slot
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : SELECT
+COLUMNS : status, enrollment_type, token_cost, gender slot limits
+
+TABLE   : event_participants
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : event_id, user_id, rsvp_status=accepted, entry_code,
+          booking_tokens_spent, invited_via, booked_at, verification_status
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+
+TABLE   : user_event_notifications
+ACTION  : SELECT + UPDATE
+COLUMNS : seen=true, dismissed=true  WHERE user_id + event_id + kind=EVENT_INVITE
+
+TABLE   : user_profiles_details / user_personality_profile
+ACTION  : SELECT
+NOTES   : Identity / Personality / Faith completeness check
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/book-slot" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/events/notifications/{notificationId}/seen
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_event_notifications
+ACTION  : SELECT + UPDATE
+COLUMNS : id, user_id, seen=true
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/events/notifications/NOTIFICATION_ID/seen" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/events/notifications/{notificationId}/dismiss
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_event_notifications
+ACTION  : SELECT + UPDATE
+COLUMNS : id, user_id, dismissed=true, seen=true
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/events/notifications/NOTIFICATION_ID/dismiss" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/{eventId}/workspace
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_participants   ACTION: SELECT  COLUMNS: event_id, user_id, rsvp_status, entry_code
+TABLE   : event_details        ACTION: SELECT  COLUMNS: event fields, matching_opens_at, status
+TABLE   : users_details        ACTION: SELECT  COLUMNS: user_tokens
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/workspace" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/{eventId}/profiles
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_participants         ACTION: SELECT
+TABLE   : event_details              ACTION: SELECT
+TABLE   : users_details              ACTION: SELECT
+TABLE   : user_profiles_details      ACTION: SELECT
+TABLE   : educations                 ACTION: SELECT
+TABLE   : user_personality_profile   ACTION: SELECT
+TABLE   : user_life_profile          ACTION: SELECT
+TABLE   : user_identity_background   ACTION: SELECT
+TABLE   : user_media                 ACTION: SELECT
+          FILTER: APPROVED media whose privacy_mode is PUBLIC, VERIFIED_ONLY (if viewer verified), or EVENT_ONLY (event workspace)
+TABLE   : event_reactions            ACTION: SELECT  COLUMNS: event_id, from_user_id, to_user_id, reaction_type
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/profiles" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/events/{eventId}/profiles/{targetUserId}
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+Same tables as GET /profiles, filtered to one target user.
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/profiles/TARGET_USER_ID" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/events/{eventId}/reactions
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_participants
+ACTION  : SELECT
+COLUMNS : event_id, user_id, rsvp_status
+
+TABLE   : event_reactions
+ACTION  : SELECT + INSERT
+COLUMNS : event_id, from_user_id, to_user_id, reaction_type, tokens_spent, created_at
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+NOTES   : token cost by reaction_type: Wave=1, Spark=2, Heart=3, Coffee=4, Priority=5
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/reactions" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"toUserId\":TARGET_USER_ID,\"reactionType\":\"Heart\"}"
+
+
+================================================================
+11. MEDIA
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/media/upload
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT + possible UPDATE
+COLUMNS : user_id, media_type, content_hash, media_data
+NOTES   : enforce max 8 photos / 3 videos and duplicate hash.
+          Legacy rows with NULL content_hash are hashed from media_data and UPDATED.
+
+TABLE   : user_media
+ACTION  : INSERT then possible UPDATE
+COLUMNS : user_id, media_data (LONGBLOB), media_type, file_size_kb, content_hash,
+          status, rejection_reason, is_cover, media_category, privacy_mode,
+          requires_access_approval, created_at, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/media/upload" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/media.jpg"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/media/{id}/stream
+AUTH     : PUBLIC
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : id, media_data, media_type
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/media/MEDIA_ID/stream"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/media/my-uploads
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : user_id, media_type, status, caption, display_order, media_category,
+          privacy_mode, is_cover, prompt_text, requires_access_approval, created_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/media/my-uploads" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/users/{id}/media
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : user_id, status, privacy_mode, media_type, requires_access_approval
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, is_verified
+
+TABLE   : video_access_requests
+ACTION  : SELECT
+COLUMNS : media_id, requester_id, owner_id, status
+NOTES   : used when a gated video requires approval
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/users/USER_ID/media" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/media/{id}
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT + DELETE
+COLUMNS : id, user_id  (row and LONGBLOB removed)
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/media/MEDIA_ID" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/media/{id}
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT + UPDATE
+COLUMNS : caption, display_order, media_category, privacy_mode, is_cover,
+          prompt_text, requires_access_approval, updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/media/MEDIA_ID" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"caption\":\"Sunset hike\",\"displayOrder\":1,\"mediaCategory\":\"LIFESTYLE\",\"privacyMode\":\"PUBLIC\",\"isCover\":false,\"promptText\":\"\",\"requiresAccessApproval\":false}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/users/{userId}/media/{mediaId}/request-access
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : id, user_id, media_type
+
+TABLE   : video_access_requests
+ACTION  : SELECT + INSERT
+COLUMNS : media_id, requester_id, owner_id, status=PENDING, created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/users/OWNER_ID/media/MEDIA_ID/request-access" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/media/access-requests
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : video_access_requests
+ACTION  : SELECT
+COLUMNS : id, media_id, requester_id, owner_id, status, created_at
+FILTER  : owner_id = current user AND status = PENDING
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : first_name, last_name
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/media/access-requests" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/media/access-requests/{requestId}/respond
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : video_access_requests
+ACTION  : SELECT + UPDATE
+COLUMNS : status (APPROVED|REJECTED)
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/media/access-requests/REQUEST_ID/respond" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"APPROVED\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/users/profile-readiness
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : user_id, status, media_type, media_category, is_cover
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, is_verified
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/users/profile-readiness" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/media/all
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : id, user_id, media_type, status, caption, created_at, rejection_reason
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, first_name, last_name, email
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/media/all" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/media/pending
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT
+COLUMNS : all media columns
+FILTER  : status = PENDING
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/media/pending" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/admin/media/{id}/moderate
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_media
+ACTION  : SELECT + UPDATE
+COLUMNS : status, rejection_reason, updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/admin/media/MEDIA_ID/moderate" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"status\":\"APPROVED\",\"rejectionReason\":null}"
+
+
+================================================================
+12. RATINGS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/ratings/me
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : app_ratings
+ACTION  : SELECT
+COLUMNS : id, user_id, user_name, user_email, stars, suggestion, created_at, updated_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/ratings/me" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/ratings
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : app_ratings
+ACTION  : SELECT + INSERT or UPDATE
+COLUMNS : user_id, user_name, user_email, stars, suggestion, created_at, updated_at
+
+TABLE   : staff_role_assignments
+ACTION  : SELECT
+COLUMNS : email, user_id, role_code, is_active
+NOTES   : only on first rating (notify staff)
+
+TABLE   : staff_inbox_notifications
+ACTION  : INSERT
+COLUMNS : recipient_user_id, recipient_email, recipient_role_code, type=APP_RATING,
+          title, message, is_read, created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/ratings" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"stars\":5,\"suggestion\":\"Smooth onboarding flow\"}"
+
+
+================================================================
+13. SUPPORT
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/support/contact   (JSON or multipart)
+AUTH     : PUBLIC
+DB       : YES (READ)   no support-ticket table is written
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : email
+NOTES   : used only to decide premium vs free routing
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end
+
+NOTES   : message + attachments go out by SMTP; nothing is stored in MySQL
+
+CURL (JSON):
+curl --location --request POST "http://localhost:9035/api/support/contact" --header "Content-Type: application/json" --data-raw "{\"name\":\"Curl Tester\",\"email\":\"curl.tester@example.com\",\"phone\":\"+919700001112\",\"issues\":[\"Technical issue\"],\"subject\":\"Curl support check\",\"message\":\"Automated curl verification — please ignore.\"}"
+
+CURL (multipart):
+curl --location --request POST "http://localhost:9035/api/support/contact" --form "payload={\"name\":\"Curl Tester\",\"email\":\"curl.tester@example.com\",\"subject\":\"Curl support check\",\"message\":\"Automated curl verification with attachment.\",\"issues\":[\"Technical issue\"]};type=application/json" --form "attachments=@C:/path/to/screenshot.png"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/support/callback/slots
+AUTH     : USER
+DB       : YES (READ)  JWT user lookup only; slot catalog is in-memory
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : JWT user row
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/support/callback/slots" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/support/callback/active
+AUTH     : USER
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests
+ACTION  : SELECT
+COLUMNS : user_id, status, preferred_date, time_slot, note, created_at
+FILTER  : latest PENDING row for current user
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/support/callback/active" --header "Authorization: Bearer {{userToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/support/callback
+AUTH     : USER
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end
+NOTES   : premium members only
+
+TABLE   : support_callback_requests
+ACTION  : SELECT + INSERT
+COLUMNS : user_id, user_name, user_email, phone_number, note, preferred_date,
+          preferred_day, time_slot, status=PENDING, created_at, updated_at
+
+TABLE   : staff_role_assignments
+ACTION  : SELECT
+COLUMNS : email, user_id, role_code, is_active
+
+TABLE   : staff_inbox_notifications
+ACTION  : INSERT
+COLUMNS : recipient_user_id, recipient_email, recipient_role_code,
+          type=CALLBACK_REQUEST, title, message, related_callback_id, is_read, created_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/support/callback" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"preferredDate\":\"2026-12-30\",\"timeSlot\":\"10:00-12:00\",\"note\":\"Please call about billing\"}"
+
+
+================================================================
+14. ADMIN CORE
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/stats
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details     ACTION: SELECT  COLUMNS: id, role, profile_completed, created_at
+TABLE   : questions         ACTION: SELECT  COLUMNS: id, type, question_text
+TABLE   : question_options  ACTION: SELECT  COLUMNS: question_id, option_text
+TABLE   : user_answers      ACTION: SELECT  COLUMNS: question_id, answer_value
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/stats" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/users
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : all user list fields
+
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : user_id, status, current_period_end
+
+TABLE   : staff_role_assignments / role_dashboard_access
+ACTION  : SELECT
+COLUMNS : email, role_code, dashboard_key, can_access
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/users" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/users/{userId}/profile
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details               ACTION: SELECT
+TABLE   : user_profiles_details       ACTION: SELECT
+TABLE   : educations                  ACTION: SELECT
+TABLE   : user_life_profile           ACTION: SELECT
+TABLE   : user_personality_profile    ACTION: SELECT
+TABLE   : user_identity_background    ACTION: SELECT
+TABLE   : subscriptions               ACTION: SELECT
+TABLE   : plans                       ACTION: SELECT
+TABLE   : user_media                  ACTION: SELECT  COLUMNS: id, media_type, status, caption
+NOTES   : does not load user_identity_compliance, SSN, or government ID blobs
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/users/USER_ID/profile" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/users/{userId}/nudge-profile
+AUTH     : ADMIN
+DB       : YES (READ)   email only; no nudge table
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, profile_completed, first_name, last_name
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/users/USER_ID/nudge-profile" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"message\":\"Please finish your SocialPairly profile.\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/identity-documents
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance
+ACTION  : SELECT
+COLUMNS : user_id, documents_meta, dl_front_blob_id, dl_back_blob_id, id_document_type
+
+TABLE   : user_identity_compliance_blobs
+ACTION  : SELECT
+COLUMNS : id, compliance_id, doc_purpose, content_type, file_size_kb, created_at
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, first_name, last_name, email
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/identity-documents" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/admin/identity-documents/{documentId}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : user_identity_compliance_blobs
+ACTION  : SELECT + DELETE
+COLUMNS : id, compliance_id, doc_purpose, storage_blob
+
+TABLE   : user_identity_compliance
+ACTION  : UPDATE
+COLUMNS : dl_front_blob_id, dl_back_blob_id, documents_meta, audit_events, updated_at
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/admin/identity-documents/DOCUMENT_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"reason\":\"Unreadable or fake ID image\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/payments
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : payments
+ACTION  : SELECT
+COLUMNS : id, user_id, subscription_id, amount, amount_refunded, currency, status,
+          method, receipt_url, tokens_credited, created_at
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, first_name, last_name
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/payments" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/subscriptions
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : subscriptions
+ACTION  : SELECT
+COLUMNS : id, user_id, plan_id, status, current_period_start, current_period_end,
+          stripe_customer_id, stripe_subscription_id, canceled_at
+
+TABLE   : users_details / plans
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/subscriptions" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/admin/subscriptions/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : subscriptions
+ACTION  : SELECT + DELETE
+COLUMNS : id
+
+TABLE   : payments
+ACTION  : SELECT + UPDATE
+COLUMNS : subscription_id  (set to NULL before subscription delete)
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/admin/subscriptions/SUB_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/refunds
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : refunds / payments / users_details
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/refunds" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/refunds/{id}
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : refunds         ACTION: SELECT
+TABLE   : payments        ACTION: SELECT
+TABLE   : users_details   ACTION: SELECT
+TABLE   : bank_details    ACTION: SELECT  COLUMNS: refund_id and bank fields
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/refunds/REFUND_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/refunds/{id}/request-call
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : status=In_Progress, action=Requested_a_Call
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/request-call" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/refunds/{id}/approve
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : status=In_Progress, action=Approved
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/approve" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/refunds/{id}/close
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : status=Rejected, action=Closed
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/close" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/refunds/{id}/complete
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : refunds
+ACTION  : SELECT + UPDATE
+COLUMNS : status=Completed
+
+TABLE   : payments
+ACTION  : UPDATE
+COLUMNS : amount_refunded, updated_at
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+NOTES   : plan-token clawback
+
+TABLE   : subscriptions
+ACTION  : SELECT + UPDATE
+COLUMNS : status=cancelled, canceled_at, cancel_at_period_end, updated_at
+
+TABLE   : plans
+ACTION  : SELECT
+COLUMNS : tokens_included
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/complete" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/upgrades
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request / users_details / payments
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/upgrades" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/upgrades/{id}
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request / users_details / payments
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/upgrades/UPGRADE_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/upgrades/{id}/approve
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request
+ACTION  : SELECT + UPDATE
+COLUMNS : extra_token, extra_amount, status=InProgress, action=Approved, updated_at
+
+TABLE   : users_details / plans
+ACTION  : SELECT
+COLUMNS : user_tokens, tokens_included, amount
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/upgrades/UPGRADE_ID/approve" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/upgrades/{id}/close
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : plan_upgrade_request
+ACTION  : SELECT + UPDATE
+COLUMNS : status=Rejected, action=Closed, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/upgrades/UPGRADE_ID/close" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/questions
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : questions / question_options
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/questions" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/questions
+AUTH     : ADMIN
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : questions
+ACTION  : INSERT
+COLUMNS : question_text, type, category, required, active, created_at
+
+TABLE   : question_options
+ACTION  : INSERT
+COLUMNS : question_id, option_text, display_order
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/questions" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"questionText\":\"Curl test question?\",\"type\":\"TEXT\",\"category\":\"test\",\"required\":false,\"active\":true,\"options\":[]}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/admin/questions/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : questions
+ACTION  : SELECT + UPDATE
+COLUMNS : question_text, type, category, required, active
+
+TABLE   : question_options
+ACTION  : DELETE old options, INSERT new options
+COLUMNS : question_id, option_text, display_order
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/admin/questions/QUESTION_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"questionText\":\"Updated?\",\"type\":\"TEXT\",\"category\":\"test\",\"required\":false,\"active\":false,\"options\":[]}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/admin/questions/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : questions
+ACTION  : SELECT + DELETE
+COLUMNS : id
+
+TABLE   : question_options
+ACTION  : DELETE
+COLUMNS : question_id  (cascade)
+
+NOTES   : user_answers rows for that question_id are not explicitly deleted in QuestionService;
+          a remaining FK can block delete if answers exist.
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/admin/questions/QUESTION_ID" --header "Authorization: Bearer {{adminToken}}"
+
+
+================================================================
+15. ADMIN EVENTS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/events/stats
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details         ACTION: SELECT COUNT  FILTER: role=USER
+TABLE   : event_details         ACTION: SELECT COUNT  COLUMNS: status
+TABLE   : event_participants    ACTION: SELECT COUNT  COLUMNS: rsvp_status
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/events/stats" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/events
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_details / event_participants
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/events?status=all" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/events/{id}
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : event_details / event_participants / users_details / subscriptions
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/events
+AUTH     : ADMIN
+DB       : YES (WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : INSERT
+COLUMNS : event_code, title, description, venue_name, location, event_date,
+          event_time, member_count, event_perks (JSON), enrollment_type,
+          token_cost, male_slot_limit, female_slot_limit, venue_latitude,
+          venue_longitude, notify_radius_miles, matching_opens_at, status=draft,
+          created_at, updated_at
+
+TABLE   : event_participants
+ACTION  : INSERT  (SELECTED enrollment)
+COLUMNS : event_id, user_id, rsvp_status=pending, verification_status, invited_via=SELECTED, assigned_at
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id of memberUserIds
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/events" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"title\":\"Austin Mixer Curl Test\",\"description\":\"Evening social\",\"venueName\":\"The Driskill\",\"location\":\"Austin, TX\",\"eventDate\":\"2026-12-30\",\"eventTime\":\"19:00:00\",\"stateCode\":\"TX\",\"fipsCode\":\"48453\",\"eventPerks\":[\"Dinner Included\",\"Drinks Provided\"],\"memberUserIds\":[USER_ID],\"notifyParticipants\":false,\"enrollmentType\":\"SELECTED\",\"tokenCost\":0}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/admin/events/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : SELECT + UPDATE
+COLUMNS : title, description, venue_name, location, event_date, event_time,
+          member_count, event_perks, enrollment_type, token_cost, slot limits,
+          venue_latitude, venue_longitude, notify_radius_miles, updated_at
+
+TABLE   : event_participants
+ACTION  : DELETE / INSERT / UPDATE
+COLUMNS : event_id, user_id, rsvp_status, invited_via, booking_tokens_spent
+NOTES   : draft SELECTED rebuilds the member list; published SELECTED merges members.
+          Removing a published participant refunds booking_tokens_spent.
+
+TABLE   : users_details
+ACTION  : UPDATE  (when a published participant is removed during merge)
+COLUMNS : user_tokens, updated_at
+
+TABLE   : user_event_notifications
+ACTION  : INSERT/UPDATE/DELETE
+COLUMNS : user_id, event_id, kind, title, body, seen, dismissed
+NOTES   : invite/removal notices; also written when notifyParticipants=true
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"title\":\"Austin Mixer Curl Test\",\"description\":\"Evening social\",\"venueName\":\"The Driskill\",\"location\":\"Austin, TX\",\"eventDate\":\"2026-12-30\",\"eventTime\":\"19:00:00\",\"stateCode\":\"TX\",\"fipsCode\":\"48453\",\"eventPerks\":[\"Dinner Included\",\"Drinks Provided\"],\"memberUserIds\":[USER_ID],\"notifyParticipants\":false,\"enrollmentType\":\"SELECTED\",\"tokenCost\":0}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/admin/events/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : SELECT + DELETE
+COLUMNS : id
+NOTES   : drafts only; participants cascade with the event
+
+TABLE   : event_participants
+ACTION  : DELETE
+COLUMNS : event_id
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/events/{id}/publish
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : SELECT + UPDATE
+COLUMNS : status=published, matching_opens_at, member_count, updated_at
+
+TABLE   : users_details / user_profiles_details
+ACTION  : SELECT
+COLUMNS : latitude, longitude, role
+NOTES   : OPEN events invite users inside notify_radius_miles
+
+TABLE   : event_participants
+ACTION  : DELETE/INSERT/UPDATE
+COLUMNS : event_id, user_id, rsvp_status=pending, invited_via
+
+TABLE   : user_event_notifications
+ACTION  : INSERT/UPDATE/DELETE
+COLUMNS : user_id, event_id, kind (EVENT_INVITE / EVENT_REMOVED), title, body, seen, dismissed
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/publish" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/events/candidates
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : users_details               ACTION: SELECT  FILTER: role=USER
+TABLE   : user_profiles_details       ACTION: SELECT
+TABLE   : user_life_profile           ACTION: SELECT
+TABLE   : user_identity_background    ACTION: SELECT
+TABLE   : subscriptions               ACTION: SELECT  COLUMNS: active subscribed user ids
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/events/candidates?verifiedOnly=false" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : DELETE /api/admin/events/{eventId}/participants/{userId}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details
+ACTION  : SELECT + UPDATE
+COLUMNS : member_count, updated_at   (SELECTED events)
+
+TABLE   : event_participants
+ACTION  : SELECT + DELETE
+COLUMNS : event_id, user_id, booking_tokens_spent
+
+TABLE   : users_details
+ACTION  : UPDATE
+COLUMNS : user_tokens, updated_at
+NOTES   : refund booking_tokens_spent
+
+TABLE   : user_event_notifications
+ACTION  : UPDATE + INSERT
+COLUMNS : invite row dismissed/seen; EVENT_REMOVED notification inserted/updated
+
+CURL:
+curl --location --request DELETE "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/events/{eventId}/participants/{userId}/remind
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_details / event_participants / users_details
+ACTION  : SELECT
+
+TABLE   : user_event_notifications
+ACTION  : INSERT/UPDATE
+COLUMNS : user_id, event_id, kind=EVENT_INVITE, title, body, seen, dismissed
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID/remind" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/events/{eventId}/participants/{userId}/verify
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : event_participants
+ACTION  : SELECT + UPDATE
+COLUMNS : entry_code, verification_status=Done, rsvp_status=checked_in
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID/verify" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"entryCode\":\"ENTRY_CODE\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/events/perks
+AUTH     : ADMIN
+DB       : YES (READ)  JWT/admin lookup only; perk list is hardcoded
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/events/perks" --header "Authorization: Bearer {{adminToken}}"
+
+
+================================================================
+16. ADMIN CUSTOMER SUPPORT / CALLBACK ALERTS / RATINGS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/customer-support/callbacks
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests
+ACTION  : SELECT
+COLUMNS : all callback columns; optional filter status=PENDING|CONTACTED|CLOSED
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/callbacks" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/customer-support/callbacks/pending-count
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests
+ACTION  : SELECT COUNT
+COLUMNS : status
+FILTER  : status = PENDING
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/callbacks/pending-count" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PATCH /api/admin/customer-support/callbacks/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests
+ACTION  : SELECT + UPDATE
+COLUMNS : status, status_updated_by_user_id, status_updated_by_name,
+          status_updated_by_email, status_updated_by_role, status_updated_at,
+          resolved_at, resolved_by_email, updated_at
+
+TABLE   : staff_role_assignments
+ACTION  : SELECT
+COLUMNS : email, role_code, is_active
+
+TABLE   : staff_inbox_notifications
+ACTION  : SELECT + UPDATE   (when status leaves PENDING)
+COLUMNS : related_callback_id, is_read=true
+
+CURL:
+curl --location --request PATCH "http://localhost:9035/api/admin/customer-support/callbacks/CALLBACK_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"status\":\"CONTACTED\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/customer-support/notifications
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : staff_inbox_notifications
+ACTION  : SELECT
+COLUMNS : recipient_email, type=CALLBACK_REQUEST, is_read, related_callback_id, title, message, created_at
+
+TABLE   : support_callback_requests
+ACTION  : SELECT
+COLUMNS : id and callback display fields
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/notifications" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/customer-support/notifications/unread-count
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : staff_inbox_notifications
+ACTION  : SELECT COUNT
+COLUMNS : recipient_email, type, is_read
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/notifications/unread-count" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/callback-alerts/summary
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests     ACTION: SELECT COUNT  FILTER: status=PENDING
+TABLE   : staff_inbox_notifications     ACTION: SELECT COUNT  FILTER: unread CALLBACK_REQUEST for current staff email
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/summary" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/callback-alerts/notifications
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+Same reads as GET /api/admin/customer-support/notifications
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/notifications" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/callback-alerts/callbacks
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : support_callback_requests
+ACTION  : SELECT
+FILTER  : status = PENDING
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/callbacks" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/ratings
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : app_ratings
+ACTION  : SELECT
+COLUMNS : id, user_id, user_name, user_email, stars, suggestion, created_at, updated_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/ratings" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/ratings/summary
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : app_ratings
+ACTION  : SELECT / COUNT
+COLUMNS : stars
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/ratings/summary" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/ratings/notifications/unread-count
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : staff_inbox_notifications
+ACTION  : SELECT COUNT
+COLUMNS : recipient_email, type=APP_RATING, is_read
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/ratings/notifications/unread-count" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/ratings/notifications/mark-read
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : staff_inbox_notifications
+ACTION  : SELECT + UPDATE
+COLUMNS : is_read=true
+FILTER  : recipient_email = current staff AND type = APP_RATING AND is_read = false
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/ratings/notifications/mark-read" --header "Authorization: Bearer {{adminToken}}"
+
+
+================================================================
+17. ADMIN ROLE ACCESS
+================================================================
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/access/catalog
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : staff_role_assignments / role_dashboard_access / users_details
+ACTION  : SELECT
+NOTES   : catalog labels are constants; access check still hits RBAC tables
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/access/catalog" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/access/employees
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : staff_role_assignments
+ACTION  : SELECT
+COLUMNS : id, email, user_id, role_code, is_active, assignment_source, notes,
+          assigned_by_email, created_at, updated_at
+
+TABLE   : users_details
+ACTION  : SELECT
+COLUMNS : id, email, first_name, last_name
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/access/employees" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : POST /api/admin/access/employees
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : email, role  (coarse ADMIN/USER sync)
+
+TABLE   : staff_role_assignments
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : email, user_id, role_code, is_active, assignment_source, notes,
+          assigned_by_email, created_at, updated_at
+
+CURL:
+curl --location --request POST "http://localhost:9035/api/admin/access/employees" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"email\":\"employee@socialpairly.com\",\"roleCode\":\"CUSTOMER_SUPPORT\",\"notes\":\"Curl verification\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/admin/access/employees/{id}
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : staff_role_assignments
+ACTION  : SELECT + UPDATE
+COLUMNS : role_code, is_active, notes, updated_at
+
+TABLE   : users_details
+ACTION  : SELECT + UPDATE
+COLUMNS : role
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/admin/access/employees/EMPLOYEE_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"roleCode\":\"CUSTOMER_SUPPORT\",\"active\":true,\"notes\":\"Curl verification\"}"
+
+------------------------------------------------------------------------
+ENDPOINT : GET /api/admin/access/dashboards
+AUTH     : ADMIN
+DB       : YES (READ)
+------------------------------------------------------------------------
+TABLE   : role_dashboard_access
+ACTION  : SELECT
+COLUMNS : id, role_code, dashboard_key, can_access, updated_by_email, created_at, updated_at
+
+CURL:
+curl --location --request GET "http://localhost:9035/api/admin/access/dashboards" --header "Authorization: Bearer {{adminToken}}"
+
+------------------------------------------------------------------------
+ENDPOINT : PUT /api/admin/access/dashboards
+AUTH     : ADMIN
+DB       : YES (READ+WRITE)
+------------------------------------------------------------------------
+TABLE   : role_dashboard_access
+ACTION  : SELECT + INSERT/UPDATE
+COLUMNS : role_code, dashboard_key, can_access, updated_by_email, updated_at
+
+CURL:
+curl --location --request PUT "http://localhost:9035/api/admin/access/dashboards" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"roleCode\":\"CUSTOMER_SUPPORT\",\"dashboardKey\":\"CUSTOMER_SUPPORT\",\"canAccess\":true}"
+
+
+================================================================
+18. ENDPOINTS THAT DO NOT WRITE APPLICATION TABLES
+================================================================
+These still usually SELECT users_details when a JWT is present.
+
+POST /api/auth/logout                         in-memory JWT blacklist
+POST /api/auth/verify-phone                   always 400
+POST /api/auth/apple                          always 501
+POST /api/onboarding/identity/background-consent   always 400
+GET  /api/support/callback/slots              in-memory slot catalog
+GET  /api/admin/events/perks                  hardcoded perk list
+POST /api/support/contact                     SMTP only (SELECT users/subscriptions)
+POST /api/admin/users/{userId}/nudge-profile  email only (SELECT users_details)
+POST /api/payment/checkout                    Stripe + SELECT plans/subscriptions
+POST /api/upgrades/{id}/checkout              Stripe + SELECT upgrade/plan
+
+
+================================================================
+19. STARTUP / NON-HTTP DB WRITES
+================================================================
+These are not HTTP APIs, but they do write MySQL when the backend starts.
+
+DataInitializer
+  TABLE users_details          INSERT/UPDATE seed admin
+  TABLE questions              INSERT seed questions if empty
+  TABLE question_options       INSERT seed options
+  TABLE staff_role_assignments INSERT seed SUPER_ADMIN
+  TABLE role_dashboard_access  INSERT/UPDATE default dashboard matrix
+
+RefCountryDataInitializer / WorldCountrySeedRunner / PhoneCodeSeedRunner
+  TABLE ref_countries          INSERT/UPDATE country rows, phone_code, phone_national_length
+
+SensitiveDataEncryptionMigrator
+  TABLE user_identity_compliance         UPDATE encrypt ssn, id_document_number
+  TABLE bank_details                     UPDATE encrypt account_number, account_holder_name,
+                                                aba_routing_number, recipients_address
+  TABLE user_identity_compliance_blobs   UPDATE encrypt storage_blob
+
+
+================================================================
+20. QUICK INDEX — WRITE APIs (INSERT / UPDATE / DELETE)
+================================================================
+POST   /api/auth/register
+POST   /api/auth/login                         (lock counters + audit)
+POST   /api/auth/forgot-password/send-otp
+POST   /api/auth/forgot-password/verify-otp
+POST   /api/auth/forgot-password/reset
+POST   /api/auth/verify-email
+POST   /api/auth/phone-verification/check
+POST   /api/auth/resend-verification
+POST   /api/auth/google
+GET    /api/users/me                           (may credit tokens)
+PUT    /api/users/me/phone
+POST   /api/users/me/phone/send-otp
+PUT    /api/users/me/password
+POST   /api/users/me/password/send-otp
+POST   /api/users/me/password/verify-otp
+POST   /api/users/me/delete/send-otp
+DELETE /api/users/me
+PUT    /api/onboarding/identity
+POST   /api/onboarding/identity/documents
+POST   /api/onboarding/identity/verification/start
+POST   /api/onboarding/identity/verification/selfie
+POST   /api/onboarding/identity/verification/webhook
+PUT    /api/onboarding/personality
+PUT    /api/profile
+POST   /api/profile/photo
+POST   /api/questions/answers
+POST   /api/plans/admin
+PUT    /api/plans/admin/{id}
+DELETE /api/plans/admin/{id}
+POST   /api/payment/confirm-session
+POST   /api/payment/webhook
+GET    /api/subscriptions/current              (may credit tokens)
+POST   /api/upgrades
+POST   /api/refunds
+POST   /api/refunds/{id}/slot
+POST   /api/refunds/{id}/bank-details
+GET    /api/events/home-state                  (may invite + dismiss notifications)
+POST   /api/events/{eventId}/rsvp
+POST   /api/events/{eventId}/book-slot
+POST   /api/events/notifications/{id}/seen
+POST   /api/events/notifications/{id}/dismiss
+POST   /api/events/{eventId}/reactions
+POST   /api/media/upload
+DELETE /api/media/{id}
+PUT    /api/media/{id}
+POST   /api/users/{userId}/media/{mediaId}/request-access
+PUT    /api/media/access-requests/{requestId}/respond
+PUT    /api/admin/media/{id}/moderate
+POST   /api/ratings
+POST   /api/support/callback
+DELETE /api/admin/identity-documents/{documentId}
+DELETE /api/admin/subscriptions/{id}
+POST   /api/admin/refunds/{id}/request-call
+POST   /api/admin/refunds/{id}/approve
+POST   /api/admin/refunds/{id}/close
+POST   /api/admin/refunds/{id}/complete
+POST   /api/admin/upgrades/{id}/approve
+POST   /api/admin/upgrades/{id}/close
+POST   /api/admin/questions
+PUT    /api/admin/questions/{id}
+DELETE /api/admin/questions/{id}
+POST   /api/admin/events
+PUT    /api/admin/events/{id}
+DELETE /api/admin/events/{id}
+POST   /api/admin/events/{id}/publish
+DELETE /api/admin/events/{eventId}/participants/{userId}
+POST   /api/admin/events/{eventId}/participants/{userId}/remind
+POST   /api/admin/events/{eventId}/participants/{userId}/verify
+PATCH  /api/admin/customer-support/callbacks/{id}
+POST   /api/admin/ratings/notifications/mark-read
+POST   /api/admin/access/employees
+PUT    /api/admin/access/employees/{id}
+PUT    /api/admin/access/dashboards
+
+END OF FILE
