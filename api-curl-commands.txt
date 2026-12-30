@@ -1,0 +1,725 @@
+SocialPairly API — Postman-ready curl commands
+================================================
+Base URL:  http://localhost:9035
+Updated:   2026-12-25 from current Workflow-manager controllers + UI axios calls
+
+Every curl command in this file uses the same local API origin:
+  http://localhost:9035
+That port comes from ports.properties (app.server.port=9035) and
+SocialPairly-UI/src/config/ports.js (BACKEND_PORT=9035).
+
+This file lists every HTTP endpoint that exists in the backend today.
+Old curls that pointed at :9010, expired JWTs, /api/users/verify-success,
+and password-based account delete will not work against the current API.
+
+HOW TO SETUP ALL THIS IN POSTMAN
+================================================
+
+STEP 1 — Start Workflow-manager on port 9035
+1. Open SocialPairly-Workflow-manager.
+2. Start the backend (for example: mvnw.cmd spring-boot:run).
+3. Confirm it is listening on http://localhost:9035
+   Quick check in a browser or Postman:
+     GET http://localhost:9035/api/plans
+   A 200 response means the API is up.
+4. Every curl in this file already uses http://localhost:9035.
+   Do not change the port unless you also change ports.properties.
+
+STEP 2 — Create Postman variables for the tokens
+1. Open Postman.
+2. Click Environments (left sidebar) → Create Environment.
+3. Name it SocialPairly Local.
+4. Add these two variables:
+     Variable      Initial value / Current value
+     adminToken    (leave empty for now)
+     userToken     (leave empty for now)
+5. Save the environment.
+6. In the top-right environment dropdown, select SocialPairly Local.
+   The curls use {{adminToken}} and {{userToken}}, so this environment
+   must be selected or those requests will send the literal text
+   {{adminToken}} / {{userToken}} and fail with 401/403.
+
+STEP 3 — Import 0.2 Admin login and save adminToken
+1. In this file, copy the full curl under "0.2 Login admin".
+2. In Postman: Import → Raw text → paste that one curl → Continue → Import.
+3. Open the imported request and click Send.
+4. In the response Body, copy the value of "token"
+   (the long JWT string, without quotes).
+5. Open the SocialPairly Local environment and paste that value into
+   adminToken. Save.
+6. Admin account used by 0.2:
+     identifier: admin@socialpairly.com
+     password:   Admin@123
+
+STEP 4 — Register a member, login, and save userToken
+1. Copy the full curl under "0.3 Register member".
+2. Before importing, replace UNIQUE in the email and use a new phone
+   number, for example:
+     email: curl.tester.202612251200@example.com
+     phone: +919700001234
+   Email and phone must be unused. Reusing them returns 400/409.
+3. Import that curl the same way: Import → Raw text → paste → Import.
+4. Click Send. Register returns a token immediately. You can copy that
+   token now, or continue to 0.1.
+5. Copy the curl under "0.1 Login member".
+6. Replace PASTE_MEMBER_EMAIL with the same email you registered in 0.3.
+   Keep password Passw0rd! unless you changed it.
+7. Import 0.1 and click Send.
+8. Copy response.token and paste it into userToken in the
+   SocialPairly Local environment. Save.
+
+STEP 5 — Import any other command and Send
+1. Pick any other curl in this file (sections 1–17).
+2. Import → Raw text → paste ONE curl at a time → Continue → Import.
+3. Confirm the request URL is still http://localhost:9035/...
+4. Click Send.
+5. Which token is used:
+     [PUBLIC]  no token needed (login, register, plans, support contact)
+     [USER]    Authorization: Bearer {{userToken}}
+     [ADMIN]   Authorization: Bearer {{adminToken}}
+6. If you get 401 or 403:
+     - environment SocialPairly Local is not selected, or
+     - the token was not pasted, or
+     - the token expired / was logged out. Repeat Step 3 or Step 4.
+
+STEP 6 — Extra setup for some requests
+1. [FILE] uploads (profile photo, media, identity document, support attachment):
+     After import, open Body → form-data and choose a real local file.
+     The placeholder path C:/path/to/... will fail until you replace it.
+2. Replace ID placeholders before Send, using values from earlier responses:
+     USER_ID, EVENT_ID, MEDIA_ID, DOCUMENT_ID, PLAN_ID, QUESTION_ID,
+     REFUND_ID, UPGRADE_ID, SUB_ID, REQUEST_ID, NOTIFICATION_ID,
+     CALLBACK_ID, EMPLOYEE_ID, TARGET_USER_ID, ENTRY_CODE, SESSION_ID
+3. [AUTH] requests need a real 4-digit OTP, Google token, Firebase token,
+   or Stripe signature. Dummy values will not succeed.
+4. [STATE] requests need earlier business state, such as an active
+   subscription, RSVP, or uploaded file.
+5. Do not run Logout (1.4) with a token you still need. Logout blacklists
+   that JWT.
+
+If you prefer not to use environment variables, Find/Replace in the curl
+before import:
+  {{userToken}}   → the member JWT from Step 4
+  {{adminToken}}  → the admin JWT from Step 3
+
+POSTMAN IMPORT NOTES
+- Each command is a single line so Postman Raw-text import parses it cleanly.
+- JSON uses --data-raw with escaped quotes. Postman converts this to Body → raw → JSON.
+- Multipart uploads use --form. After import, open Body → form-data and pick a real file
+  if the path C:/path/to/... is still a placeholder.
+- Do not add Cookie / CSRF headers when using Bearer. CSRF applies only to cookie sessions.
+- Logout blacklists that JWT. Do not logout a token you still need.
+
+WINDOWS POWERSHELL (optional, if you run curl outside Postman)
+- Use curl.exe, not the curl alias.
+- Prefer --data-raw with escaped JSON, or --data-binary "@payload.json".
+
+AUTH
+  Public:     /api/auth/** except /api/auth/phone-verification/**
+              /api/plans (active catalog only)
+              /api/support/contact
+              /api/payment/webhook
+              GET /api/media/{id}/stream
+  Member JWT: all other /api/** routes
+  Admin JWT:  /api/admin/** and /api/plans/admin/**
+
+SEEDED ADMIN
+  identifier: admin@socialpairly.com
+  password:   Admin@123
+
+OTP
+  Email / password / phone-change / delete OTPs are 4 digits.
+  Dummy 123456 fails validation. Read the code from email or backend logs
+  (app.otp.log-plaintext=true in local dev).
+
+STATUS KEY
+  [PUBLIC]  no token
+  [USER]    member Bearer {{userToken}}
+  [ADMIN]   admin Bearer {{adminToken}}
+  [AUTH]    needs a real OTP / Google / Firebase / Stripe signature
+  [STATE]   needs prior business state (subscription, RSVP, uploaded file, ids)
+  [FILE]    replace C:/path/to/... with a real local file before sending
+  [PHASE1]  route exists but currently returns 400 by design
+
+PLACEHOLDERS TO REPLACE AFTER EARLIER CALLS
+  USER_ID, EVENT_ID, MEDIA_ID, DOCUMENT_ID, PLAN_ID, QUESTION_ID,
+  REFUND_ID, UPGRADE_ID, SUB_ID, REQUEST_ID, NOTIFICATION_ID,
+  CALLBACK_ID, EMPLOYEE_ID, TARGET_USER_ID, ENTRY_CODE, SESSION_ID
+
+================================================================
+0. GET TOKENS FIRST
+================================================================
+
+0.1 Login member  [PUBLIC]
+    Replace the identifier with the email from 0.3 (or any existing member).
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"PASTE_MEMBER_EMAIL\",\"password\":\"Passw0rd!\",\"rememberMe\":false}"
+
+0.2 Login admin  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"admin@socialpairly.com\",\"password\":\"Admin@123\",\"rememberMe\":false}"
+
+0.3 Register member  [PUBLIC]
+    Use a NEW unique email and phone each time. Response includes token.
+curl --location --request POST "http://localhost:9035/api/auth/register" --header "Content-Type: application/json" --data-raw "{\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"middleName\":null,\"email\":\"curl.tester.UNIQUE@example.com\",\"phoneNumber\":\"+919700009999\",\"password\":\"Passw0rd!\",\"confirmPassword\":\"Passw0rd!\",\"address\":\"123 Main St\",\"is18OrOlder\":true,\"termsAccepted\":true,\"privacyAccepted\":true,\"identityConsent\":true,\"marketingConsent\":false}"
+
+Copy response.token into {{userToken}} or {{adminToken}}.
+
+================================================================
+1. AUTH
+================================================================
+
+1.1 Phone country codes  [PUBLIC]
+curl --location --request GET "http://localhost:9035/api/auth/phone-country-codes"
+
+1.2 Register  [PUBLIC]  same as 0.3
+curl --location --request POST "http://localhost:9035/api/auth/register" --header "Content-Type: application/json" --data-raw "{\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"middleName\":null,\"email\":\"curl.tester.UNIQUE@example.com\",\"phoneNumber\":\"+919700009999\",\"password\":\"Passw0rd!\",\"confirmPassword\":\"Passw0rd!\",\"address\":\"123 Main St\",\"is18OrOlder\":true,\"termsAccepted\":true,\"privacyAccepted\":true,\"identityConsent\":true,\"marketingConsent\":false}"
+
+1.3 Login  [PUBLIC]  same as 0.1 / 0.2
+curl --location --request POST "http://localhost:9035/api/auth/login" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"admin@socialpairly.com\",\"password\":\"Admin@123\",\"rememberMe\":false}"
+
+1.4 Logout  [PUBLIC path; send the JWT you want to revoke]
+    Blacklists this JWT. Use a throwaway token.
+curl --location --request POST "http://localhost:9035/api/auth/logout" --header "Authorization: Bearer {{userToken}}"
+
+1.5 Forgot password send OTP  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/send-otp" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\"}"
+
+1.6 Verify forgot OTP  [AUTH]  4-digit OTP from email/logs
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/verify-otp" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\"}"
+
+1.7 Reset password  [AUTH]  after 1.6 succeeds
+curl --location --request POST "http://localhost:9035/api/auth/forgot-password/reset" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\",\"newPassword\":\"NewPass1!\",\"confirmPassword\":\"NewPass1!\"}"
+
+1.8 Verify email  [AUTH]  4-digit OTP
+curl --location --request POST "http://localhost:9035/api/auth/verify-email" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\",\"otp\":\"PASTE_OTP\"}"
+
+1.9 Legacy verify phone  [PHASE1]  always 400: use Firebase 1.10
+curl --location --request POST "http://localhost:9035/api/auth/verify-phone" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"+919700001112\",\"otp\":\"1234\"}"
+
+1.10 Firebase phone verify  [AUTH]  Bearer + real Firebase idToken
+curl --location --request POST "http://localhost:9035/api/auth/phone-verification/firebase" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"idToken\":\"FIREBASE_ID_TOKEN\"}"
+
+1.11 Resend verification  [PUBLIC]
+curl --location --request POST "http://localhost:9035/api/auth/resend-verification" --header "Content-Type: application/json" --data-raw "{\"identifier\":\"curl.tester@example.com\"}"
+
+1.12 Apple  [AUTH]  currently 501 until Apple is configured
+curl --location --request POST "http://localhost:9035/api/auth/apple" --header "Content-Type: application/json" --data-raw "{\"idToken\":\"APPLE_IDENTITY_TOKEN\"}"
+
+1.13 Google  [AUTH]  needs a real Google ID token (dummy → 401)
+curl --location --request POST "http://localhost:9035/api/auth/google" --header "Content-Type: application/json" --data-raw "{\"idToken\":\"GOOGLE_ID_TOKEN\",\"rememberMe\":false}"
+
+================================================================
+2. USERS  [USER]
+================================================================
+
+2.1 Me
+curl --location --request GET "http://localhost:9035/api/users/me" --header "Authorization: Bearer {{userToken}}"
+
+2.2 Send phone-change OTP
+    Required before replacing an existing phone number.
+curl --location --request POST "http://localhost:9035/api/users/me/phone/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+2.3 Update phone
+    First number can omit otp. Replacing an existing number requires the 4-digit otp from 2.2.
+curl --location --request PUT "http://localhost:9035/api/users/me/phone" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"phoneNumber\":\"+919700001113\",\"otp\":\"PASTE_OTP\"}"
+
+2.4 Send password-change OTP
+curl --location --request POST "http://localhost:9035/api/users/me/password/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+2.5 Verify password-change OTP  [AUTH]
+curl --location --request POST "http://localhost:9035/api/users/me/password/verify-otp" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"otp\":\"PASTE_OTP\"}"
+
+2.6 Change password  [AUTH]
+    After OTP verify. currentPassword is required for password accounts.
+curl --location --request PUT "http://localhost:9035/api/users/me/password" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"currentPassword\":\"Passw0rd!\",\"newPassword\":\"NewPass1!\",\"confirmPassword\":\"NewPass1!\",\"otp\":\"PASTE_OTP\"}"
+
+2.7 Send delete-account OTP
+curl --location --request POST "http://localhost:9035/api/users/me/delete/send-otp" --header "Authorization: Bearer {{userToken}}"
+
+2.8 Delete account  [STATE]  Destructive. Body is OTP only (password is no longer accepted).
+curl --location --request DELETE "http://localhost:9035/api/users/me" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"otp\":\"PASTE_OTP\"}"
+
+================================================================
+3. IDENTITY ONBOARDING  [USER]
+================================================================
+
+3.1 Get identity
+curl --location --request GET "http://localhost:9035/api/onboarding/identity" --header "Authorization: Bearer {{userToken}}"
+
+3.2 Save identity SAVE_LATER
+curl --location --request PUT "http://localhost:9035/api/onboarding/identity" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"SAVE_LATER\",\"namePrefix\":\"Mr.\",\"firstName\":\"Curl\",\"lastName\":\"Tester\",\"preferredName\":\"Curl\",\"dateOfBirth\":\"1995-06-15\",\"pronouns\":\"He/Him\",\"gender\":\"Man\",\"genderShownToMatches\":\"MATCHES\",\"primaryPhone\":\"+919700001112\",\"preferredContactMethod\":\"EMAIL\",\"bestTimeToContact\":\"EVENING\",\"currentResidence\":{\"line1\":\"123 Main St\",\"city\":\"Austin\",\"stateRegion\":\"TX\",\"postalCode\":\"78701\",\"countryCode\":\"US\",\"residenceType\":\"RENT\",\"willingToRelocate\":\"MAYBE\"},\"nationality\":{\"countryOfBirth\":\"US\",\"primaryNationality\":\"US\",\"countryOfCitizenship\":\"US\",\"languages\":[{\"languageCode\":\"en\",\"proficiency\":\"NATIVE\"}]},\"relationship\":{\"maritalStatus\":\"NEVER_MARRIED\"},\"family\":{\"hasChildren\":\"NO\",\"futureChildrenPref\":\"YES\"}}"
+
+3.3 Reference data
+curl --location --request GET "http://localhost:9035/api/onboarding/identity/reference-data" --header "Authorization: Bearer {{userToken}}"
+
+3.4 Upload identity document  [FILE]
+    docPurpose: DL_FRONT | DL_BACK | ID_FRONT | ID_BACK | PASSPORT | SELFIE |
+                SAFETY_SUPPORT | CIVIL_SUPPORT | EDU_VERIFY | EMP_VERIFY
+    ID images: JPEG/PNG/WEBP.
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/documents" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/id.jpg" --form "docPurpose=DL_FRONT"
+
+3.5 Stream identity document  [STATE]  replace DOCUMENT_ID from 3.4
+curl --location --request GET "http://localhost:9035/api/onboarding/identity/documents/DOCUMENT_ID/stream" --header "Authorization: Bearer {{userToken}}"
+
+3.6 Start verification  returns sessionId
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/start" --header "Authorization: Bearer {{userToken}}"
+
+3.7 Submit selfie result  [STATE]  DOCUMENT_ID must be a SELFIE upload
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/selfie" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"documentId\":DOCUMENT_ID,\"faceMatchConfirmed\":true}"
+
+3.8 Verification webhook  [STATE]  authenticated; replace SESSION_ID from 3.6
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/verification/webhook" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"sessionId\":\"SESSION_ID\",\"status\":\"VERIFIED\",\"photoStatus\":\"PASS\",\"nameStatus\":\"PASS\",\"ageStatus\":\"PASS\"}"
+
+3.9 Background consent  [PHASE1]  always 400: not available in Phase 1
+curl --location --request POST "http://localhost:9035/api/onboarding/identity/background-consent" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accepted\":true,\"documentVersion\":\"BG_SCREEN_V1\"}"
+
+================================================================
+4. PERSONALITY  [USER]
+================================================================
+
+4.1 Get personality
+curl --location --request GET "http://localhost:9035/api/onboarding/personality" --header "Authorization: Bearer {{userToken}}"
+
+4.2 Save personality
+    religion must be from the allowlist (Agnostic, Atheist, Hinduism, …).
+    preferredReligion: "Open to all" or the same list. "None"/"Any" → 400.
+curl --location --request PUT "http://localhost:9035/api/onboarding/personality" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"SAVE_LATER\",\"headline\":\"Looking for genuine connection\",\"aboutStory\":\"I enjoy hiking, cooking, and quiet weekends.\",\"friendDescriptors\":[\"loyal\",\"curious\"],\"proudOf\":\"Building things\",\"lifePhilosophy\":\"Kindness first\",\"personalityTraits\":[\"introvert\",\"adventurous\"],\"interestsHobbies\":\"Hiking, jazz\",\"lifestyleNotes\":\"Early sleeper\",\"relationshipGoals\":\"Long-term\",\"firstDatePrefs\":\"Coffee\",\"idealPartner\":\"Kind and curious\",\"extendedFamily\":\"Close\",\"religion\":\"Agnostic\",\"preferredReligion\":\"Open to all\"}"
+
+================================================================
+5. PROFILE  [USER]
+================================================================
+
+5.1 Get profile
+curl --location --request GET "http://localhost:9035/api/profile" --header "Authorization: Bearer {{userToken}}"
+
+5.2 Completion
+curl --location --request GET "http://localhost:9035/api/profile/completion" --header "Authorization: Bearer {{userToken}}"
+
+5.3 Update profile  same religion allowlist as personality
+curl --location --request PUT "http://localhost:9035/api/profile" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"aboutMe\":\"Hello from SocialPairly\",\"occupation\":\"Engineer\",\"lifestyle\":\"Active\",\"locationCity\":\"Austin\",\"locationCountry\":\"US\",\"latitude\":30.2672,\"longitude\":-97.7431,\"dateOfBirth\":\"1995-06-15\",\"gender\":\"Man\",\"religion\":\"Agnostic\",\"preferredReligion\":\"Open to all\",\"interests\":[\"hiking\",\"music\"],\"educations\":[{\"institution\":\"UT Austin\",\"degree\":\"BS\",\"fieldOfStudy\":\"CS\",\"startYear\":2013,\"endYear\":2017}]}"
+
+5.4 Upload profile photo  [FILE]
+curl --location --request POST "http://localhost:9035/api/profile/photo" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/photo.jpg"
+
+================================================================
+6. QUESTIONS  [USER]
+================================================================
+
+6.1 List active questions
+curl --location --request GET "http://localhost:9035/api/questions" --header "Authorization: Bearer {{userToken}}"
+
+6.2 Submit answers  replace questionId with an id from 6.1
+curl --location --request POST "http://localhost:9035/api/questions/answers" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "[{\"questionId\":1,\"answerValue\":\"Excellent\"}]"
+
+================================================================
+7. PLANS
+================================================================
+
+7.1 Active plans  [PUBLIC]
+curl --location --request GET "http://localhost:9035/api/plans"
+
+7.2 All plans  [ADMIN]
+curl --location --request GET "http://localhost:9035/api/plans/admin/all" --header "Authorization: Bearer {{adminToken}}"
+
+7.3 Create plan  [ADMIN]  201
+curl --location --request POST "http://localhost:9035/api/plans/admin" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"planName\":\"Curl Test Plan\",\"planType\":\"MONTHLY\",\"durationDays\":30,\"amount\":9.99,\"tokensIncluded\":\"10\",\"communityPosts\":\"1\",\"subBadgeTag\":\"TEST\",\"description\":\"Temporary plan for curl verification\",\"isActive\":true,\"isFeatured\":false}"
+
+7.4 Update plan  [ADMIN]  replace PLAN_ID
+curl --location --request PUT "http://localhost:9035/api/plans/admin/PLAN_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"planName\":\"Curl Test Plan\",\"planType\":\"MONTHLY\",\"durationDays\":30,\"amount\":9.99,\"tokensIncluded\":\"10\",\"communityPosts\":\"1\",\"subBadgeTag\":\"TEST\",\"description\":\"Temporary plan for curl verification\",\"isActive\":true,\"isFeatured\":false}"
+
+7.5 Delete plan  [ADMIN]  replace PLAN_ID; use the temporary plan from 7.3
+curl --location --request DELETE "http://localhost:9035/api/plans/admin/PLAN_ID" --header "Authorization: Bearer {{adminToken}}"
+
+================================================================
+8. PAYMENT  [USER] except webhook
+================================================================
+
+8.1 Checkout  amount is in cents. planId from 7.1
+curl --location --request POST "http://localhost:9035/api/payment/checkout" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"amount\":1499,\"quantity\":1,\"name\":\"Ultimate Welcome Pass\",\"currency\":\"usd\",\"planId\":2}"
+
+8.2 Confirm session  [STATE]  needs a completed Stripe Checkout sessionId
+curl --location --request POST "http://localhost:9035/api/payment/confirm-session" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"sessionId\":\"cs_test_PASTE_AFTER_CHECKOUT\"}"
+
+8.3 Latest status
+curl --location --request GET "http://localhost:9035/api/payment/latest-status" --header "Authorization: Bearer {{userToken}}"
+
+8.4 Stripe webhook  [AUTH]  needs a real Stripe-Signature
+    stripe listen --forward-to http://localhost:9035/api/payment/webhook
+curl --location --request POST "http://localhost:9035/api/payment/webhook" --header "Content-Type: application/json" --header "Stripe-Signature: t=TS,v1=HMAC" --data-raw "{\"id\":\"evt_test\",\"object\":\"event\",\"type\":\"checkout.session.completed\",\"data\":{\"object\":{}}}"
+
+================================================================
+9. SUBSCRIPTION / UPGRADE / REFUND  [USER]
+================================================================
+
+9.1 Current subscription
+curl --location --request GET "http://localhost:9035/api/subscriptions/current" --header "Authorization: Bearer {{userToken}}"
+
+9.2 Current upgrade
+curl --location --request GET "http://localhost:9035/api/upgrades/current" --header "Authorization: Bearer {{userToken}}"
+
+9.3 Eligible upgrade plans
+curl --location --request GET "http://localhost:9035/api/upgrades/eligible-plans" --header "Authorization: Bearer {{userToken}}"
+
+9.4 Submit upgrade  [STATE]  needs an active subscription
+curl --location --request POST "http://localhost:9035/api/upgrades" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"upgradePlanId\":6,\"reason\":\"Need more tokens for events\"}"
+
+9.5 Checkout upgrade  [STATE]  replace UPGRADE_ID from 9.4
+curl --location --request POST "http://localhost:9035/api/upgrades/UPGRADE_ID/checkout" --header "Authorization: Bearer {{userToken}}"
+
+9.6 Current refund
+curl --location --request GET "http://localhost:9035/api/refunds/current" --header "Authorization: Bearer {{userToken}}"
+
+9.7 Submit refund  [STATE]  needs an active subscription; reason max 100 chars
+curl --location --request POST "http://localhost:9035/api/refunds" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"reason\":\"Event cancelled by organizer\"}"
+
+9.8 Refund slot  [STATE]  replace REFUND_ID
+curl --location --request POST "http://localhost:9035/api/refunds/REFUND_ID/slot" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"slot\":\"2026-12-30T15:30:00\"}"
+
+9.9 Refund bank details  [STATE]
+curl --location --request POST "http://localhost:9035/api/refunds/REFUND_ID/bank-details" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accountHolderName\":\"Curl Tester\",\"bankName\":\"Chase\",\"accountNumber\":\"123456789\",\"accountType\":\"CHECKING\",\"abaRoutingNumber\":\"021000021\",\"recipientsAddress\":\"123 Main St, Austin TX 78701\"}"
+
+================================================================
+10. MEMBER EVENTS  [USER]
+    Replace EVENT_ID with an id from 10.2 / 10.1
+================================================================
+
+10.1 Home state
+curl --location --request GET "http://localhost:9035/api/events/home-state" --header "Authorization: Bearer {{userToken}}"
+
+10.2 My events
+curl --location --request GET "http://localhost:9035/api/events/my" --header "Authorization: Bearer {{userToken}}"
+
+10.3 Invitation
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/invitation" --header "Authorization: Bearer {{userToken}}"
+
+10.4 RSVP
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/rsvp" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"accept\":true}"
+
+10.5 Book slot  [STATE]  OPEN enrollment events
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/book-slot" --header "Authorization: Bearer {{userToken}}"
+
+10.6 Mark notification seen  [STATE]  NOTIFICATION_ID from home-state
+curl --location --request POST "http://localhost:9035/api/events/notifications/NOTIFICATION_ID/seen" --header "Authorization: Bearer {{userToken}}"
+
+10.7 Dismiss notification  [STATE]
+curl --location --request POST "http://localhost:9035/api/events/notifications/NOTIFICATION_ID/dismiss" --header "Authorization: Bearer {{userToken}}"
+
+10.8 Workspace  [STATE]  after RSVP accept
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/workspace" --header "Authorization: Bearer {{userToken}}"
+
+10.9 Profiles  [STATE]
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/profiles" --header "Authorization: Bearer {{userToken}}"
+
+10.10 One profile  [STATE]
+curl --location --request GET "http://localhost:9035/api/events/EVENT_ID/profiles/TARGET_USER_ID" --header "Authorization: Bearer {{userToken}}"
+
+10.11 Reaction  [STATE]  types: Wave | Spark | Heart | Coffee | Priority
+curl --location --request POST "http://localhost:9035/api/events/EVENT_ID/reactions" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"toUserId\":TARGET_USER_ID,\"reactionType\":\"Heart\"}"
+
+================================================================
+11. MEDIA
+================================================================
+
+11.1 Upload  [USER] [FILE]
+curl --location --request POST "http://localhost:9035/api/media/upload" --header "Authorization: Bearer {{userToken}}" --form "file=@C:/path/to/media.jpg"
+
+11.2 Stream  [PUBLIC]  replace MEDIA_ID from 11.1 or 11.3
+curl --location --request GET "http://localhost:9035/api/media/MEDIA_ID/stream"
+
+11.3 My uploads  [USER]
+curl --location --request GET "http://localhost:9035/api/media/my-uploads" --header "Authorization: Bearer {{userToken}}"
+
+11.4 Other user media  [USER]
+curl --location --request GET "http://localhost:9035/api/users/USER_ID/media" --header "Authorization: Bearer {{userToken}}"
+
+11.5 Delete media  [USER]  204
+curl --location --request DELETE "http://localhost:9035/api/media/MEDIA_ID" --header "Authorization: Bearer {{userToken}}"
+
+11.6 Update media  [USER]
+    privacyMode: PUBLIC | MUTUAL_ONLY | VERIFIED_ONLY | EVENT_ONLY
+curl --location --request PUT "http://localhost:9035/api/media/MEDIA_ID" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"caption\":\"Sunset hike\",\"displayOrder\":1,\"mediaCategory\":\"LIFESTYLE\",\"privacyMode\":\"PUBLIC\",\"isCover\":false,\"promptText\":\"\",\"requiresAccessApproval\":false}"
+
+11.7 Request video access  [USER] [STATE]  media must be VIDEO
+curl --location --request POST "http://localhost:9035/api/users/OWNER_ID/media/MEDIA_ID/request-access" --header "Authorization: Bearer {{userToken}}"
+
+11.8 Access requests list  [USER]
+curl --location --request GET "http://localhost:9035/api/media/access-requests" --header "Authorization: Bearer {{userToken}}"
+
+11.9 Respond access request  [USER] [STATE]  action APPROVED | REJECTED
+curl --location --request PUT "http://localhost:9035/api/media/access-requests/REQUEST_ID/respond" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"action\":\"APPROVED\"}"
+
+11.10 Profile readiness  [USER]
+curl --location --request GET "http://localhost:9035/api/users/profile-readiness" --header "Authorization: Bearer {{userToken}}"
+
+11.11 Admin all media  [ADMIN]
+curl --location --request GET "http://localhost:9035/api/admin/media/all" --header "Authorization: Bearer {{adminToken}}"
+
+11.12 Admin pending media  [ADMIN]
+curl --location --request GET "http://localhost:9035/api/admin/media/pending" --header "Authorization: Bearer {{adminToken}}"
+
+11.13 Moderate media  [ADMIN]  status APPROVED | REJECTED
+curl --location --request PUT "http://localhost:9035/api/admin/media/MEDIA_ID/moderate" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"status\":\"APPROVED\",\"rejectionReason\":null}"
+
+================================================================
+12. RATINGS  [USER]
+================================================================
+
+12.1 My latest rating  200 or 204 if none
+curl --location --request GET "http://localhost:9035/api/ratings/me" --header "Authorization: Bearer {{userToken}}"
+
+12.2 Submit rating  stars 1..5
+curl --location --request POST "http://localhost:9035/api/ratings" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"stars\":5,\"suggestion\":\"Smooth onboarding flow\"}"
+
+================================================================
+13. SUPPORT
+================================================================
+
+13.1 Contact customer care JSON  [PUBLIC]
+    SMTP must be configured or this returns 400 Unable to send.
+curl --location --request POST "http://localhost:9035/api/support/contact" --header "Content-Type: application/json" --data-raw "{\"name\":\"Curl Tester\",\"email\":\"curl.tester@example.com\",\"phone\":\"+919700001112\",\"issues\":[\"Technical issue\"],\"subject\":\"Curl support check\",\"message\":\"Automated curl verification — please ignore.\"}"
+
+13.2 Contact customer care with attachments  [PUBLIC] [FILE]
+    payload must be JSON. attachments: PNG/JPG/PDF, max 3, each ≤ 10MB.
+curl --location --request POST "http://localhost:9035/api/support/contact" --form "payload={\"name\":\"Curl Tester\",\"email\":\"curl.tester@example.com\",\"subject\":\"Curl support check\",\"message\":\"Automated curl verification with attachment.\",\"issues\":[\"Technical issue\"]};type=application/json" --form "attachments=@C:/path/to/screenshot.png"
+
+13.3 Callback slots  [USER]
+curl --location --request GET "http://localhost:9035/api/support/callback/slots" --header "Authorization: Bearer {{userToken}}"
+
+13.4 Active callback  [USER]  200 or 204 if none. Premium members.
+curl --location --request GET "http://localhost:9035/api/support/callback/active" --header "Authorization: Bearer {{userToken}}"
+
+13.5 Request callback  [USER] [STATE]  premium subscription required
+    preferredDate YYYY-MM-DD within the upcoming window.
+    timeSlot one of: 00:00-02:00, 02:00-04:00, 04:00-06:00, 06:00-08:00,
+    08:00-10:00, 10:00-12:00, 12:00-14:00, 14:00-16:00, 16:00-18:00,
+    18:00-20:00, 20:00-22:00, 22:00-24:00
+curl --location --request POST "http://localhost:9035/api/support/callback" --header "Authorization: Bearer {{userToken}}" --header "Content-Type: application/json" --data-raw "{\"preferredDate\":\"2026-12-26\",\"timeSlot\":\"10:00-12:00\",\"note\":\"Please call about billing\"}"
+
+================================================================
+14. ADMIN CORE  [ADMIN]
+    Member JWT → 403
+================================================================
+
+14.1 Stats
+curl --location --request GET "http://localhost:9035/api/admin/stats" --header "Authorization: Bearer {{adminToken}}"
+
+14.2 Users
+curl --location --request GET "http://localhost:9035/api/admin/users" --header "Authorization: Bearer {{adminToken}}"
+
+14.3 User full profile  replace USER_ID from 14.2
+curl --location --request GET "http://localhost:9035/api/admin/users/USER_ID/profile" --header "Authorization: Bearer {{adminToken}}"
+
+14.4 Nudge incomplete profile  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/users/USER_ID/nudge-profile" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"message\":\"Please finish your SocialPairly profile.\"}"
+
+14.5 Identity documents
+curl --location --request GET "http://localhost:9035/api/admin/identity-documents" --header "Authorization: Bearer {{adminToken}}"
+
+14.6 Delete identity document  [STATE]  Destructive. reason required.
+curl --location --request DELETE "http://localhost:9035/api/admin/identity-documents/DOCUMENT_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"reason\":\"Unreadable or fake ID image\"}"
+
+14.7 Payments
+curl --location --request GET "http://localhost:9035/api/admin/payments" --header "Authorization: Bearer {{adminToken}}"
+
+14.8 Subscriptions
+curl --location --request GET "http://localhost:9035/api/admin/subscriptions" --header "Authorization: Bearer {{adminToken}}"
+
+14.9 Remove subscription  [STATE]  Destructive
+curl --location --request DELETE "http://localhost:9035/api/admin/subscriptions/SUB_ID" --header "Authorization: Bearer {{adminToken}}"
+
+14.10 Refunds list
+curl --location --request GET "http://localhost:9035/api/admin/refunds" --header "Authorization: Bearer {{adminToken}}"
+
+14.11 Refund detail
+curl --location --request GET "http://localhost:9035/api/admin/refunds/REFUND_ID" --header "Authorization: Bearer {{adminToken}}"
+
+14.12 Refund request-call  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/request-call" --header "Authorization: Bearer {{adminToken}}"
+
+14.13 Refund approve  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/approve" --header "Authorization: Bearer {{adminToken}}"
+
+14.14 Refund close  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/close" --header "Authorization: Bearer {{adminToken}}"
+
+14.15 Refund complete payout  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/refunds/REFUND_ID/complete" --header "Authorization: Bearer {{adminToken}}"
+
+14.16 Upgrades list
+curl --location --request GET "http://localhost:9035/api/admin/upgrades" --header "Authorization: Bearer {{adminToken}}"
+
+14.17 Upgrade detail
+curl --location --request GET "http://localhost:9035/api/admin/upgrades/UPGRADE_ID" --header "Authorization: Bearer {{adminToken}}"
+
+14.18 Upgrade approve  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/upgrades/UPGRADE_ID/approve" --header "Authorization: Bearer {{adminToken}}"
+
+14.19 Upgrade close  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/upgrades/UPGRADE_ID/close" --header "Authorization: Bearer {{adminToken}}"
+
+14.20 Questions
+curl --location --request GET "http://localhost:9035/api/admin/questions" --header "Authorization: Bearer {{adminToken}}"
+
+14.21 Create question  type: TEXT | NUMBER | DATE | SINGLE_CHOICE | MULTI_CHOICE
+curl --location --request POST "http://localhost:9035/api/admin/questions" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"questionText\":\"Curl test question?\",\"type\":\"TEXT\",\"category\":\"test\",\"required\":false,\"active\":true,\"options\":[]}"
+
+14.22 Update question
+curl --location --request PUT "http://localhost:9035/api/admin/questions/QUESTION_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"questionText\":\"Updated?\",\"type\":\"TEXT\",\"category\":\"test\",\"required\":false,\"active\":false,\"options\":[]}"
+
+14.23 Delete question
+curl --location --request DELETE "http://localhost:9035/api/admin/questions/QUESTION_ID" --header "Authorization: Bearer {{adminToken}}"
+
+================================================================
+15. ADMIN EVENTS  [ADMIN]
+================================================================
+
+15.1 Stats
+curl --location --request GET "http://localhost:9035/api/admin/events/stats" --header "Authorization: Bearer {{adminToken}}"
+
+15.2 List  status=all|draft|published|...
+curl --location --request GET "http://localhost:9035/api/admin/events?status=all" --header "Authorization: Bearer {{adminToken}}"
+
+15.3 Get one
+curl --location --request GET "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}"
+
+15.4 Create draft
+    Do NOT put admin userId in memberUserIds. Use normal members from 15.8.
+    enrollmentType: SELECTED (invite list) or OPEN (slot booking).
+curl --location --request POST "http://localhost:9035/api/admin/events" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"title\":\"Austin Mixer Curl Test\",\"description\":\"Evening social\",\"venueName\":\"The Driskill\",\"location\":\"Austin, TX\",\"eventDate\":\"2026-12-30\",\"eventTime\":\"19:00:00\",\"stateCode\":\"TX\",\"fipsCode\":\"48453\",\"eventPerks\":[\"Dinner Included\",\"Drinks Provided\"],\"memberUserIds\":[USER_ID],\"notifyParticipants\":false,\"enrollmentType\":\"SELECTED\",\"tokenCost\":0}"
+
+15.5 Update
+curl --location --request PUT "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"title\":\"Austin Mixer Curl Test\",\"description\":\"Evening social\",\"venueName\":\"The Driskill\",\"location\":\"Austin, TX\",\"eventDate\":\"2026-12-30\",\"eventTime\":\"19:00:00\",\"stateCode\":\"TX\",\"fipsCode\":\"48453\",\"eventPerks\":[\"Dinner Included\",\"Drinks Provided\"],\"memberUserIds\":[USER_ID],\"notifyParticipants\":false,\"enrollmentType\":\"SELECTED\",\"tokenCost\":0}"
+
+15.6 Delete draft  [STATE]  drafts only
+curl --location --request DELETE "http://localhost:9035/api/admin/events/EVENT_ID" --header "Authorization: Bearer {{adminToken}}"
+
+15.7 Publish
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/publish" --header "Authorization: Bearer {{adminToken}}"
+
+15.8 Candidates
+curl --location --request GET "http://localhost:9035/api/admin/events/candidates?verifiedOnly=false" --header "Authorization: Bearer {{adminToken}}"
+
+15.9 Remove participant  [STATE]
+curl --location --request DELETE "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID" --header "Authorization: Bearer {{adminToken}}"
+
+15.10 Remind participant  [STATE]
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID/remind" --header "Authorization: Bearer {{adminToken}}"
+
+15.11 Verify entry code  [STATE]  ENTRY_CODE from member RSVP accept
+curl --location --request POST "http://localhost:9035/api/admin/events/EVENT_ID/participants/USER_ID/verify" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"entryCode\":\"ENTRY_CODE\"}"
+
+15.12 Perks
+curl --location --request GET "http://localhost:9035/api/admin/events/perks" --header "Authorization: Bearer {{adminToken}}"
+
+================================================================
+16. ADMIN CUSTOMER SUPPORT / CALLBACK ALERTS / RATINGS  [ADMIN]
+================================================================
+
+16.1 List callbacks  optional status=PENDING|CONTACTED|CLOSED
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/callbacks" --header "Authorization: Bearer {{adminToken}}"
+
+16.2 Callbacks pending count
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/callbacks/pending-count" --header "Authorization: Bearer {{adminToken}}"
+
+16.3 Update callback status  [STATE]
+curl --location --request PATCH "http://localhost:9035/api/admin/customer-support/callbacks/CALLBACK_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"status\":\"CONTACTED\"}"
+
+16.4 Support notifications
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/notifications" --header "Authorization: Bearer {{adminToken}}"
+
+16.5 Support unread count
+curl --location --request GET "http://localhost:9035/api/admin/customer-support/notifications/unread-count" --header "Authorization: Bearer {{adminToken}}"
+
+16.6 Callback alerts summary
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/summary" --header "Authorization: Bearer {{adminToken}}"
+
+16.7 Callback alerts notifications
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/notifications" --header "Authorization: Bearer {{adminToken}}"
+
+16.8 Callback alerts pending callbacks
+curl --location --request GET "http://localhost:9035/api/admin/callback-alerts/callbacks" --header "Authorization: Bearer {{adminToken}}"
+
+16.9 Ratings list
+curl --location --request GET "http://localhost:9035/api/admin/ratings" --header "Authorization: Bearer {{adminToken}}"
+
+16.10 Ratings summary
+curl --location --request GET "http://localhost:9035/api/admin/ratings/summary" --header "Authorization: Bearer {{adminToken}}"
+
+16.11 Ratings unread count
+curl --location --request GET "http://localhost:9035/api/admin/ratings/notifications/unread-count" --header "Authorization: Bearer {{adminToken}}"
+
+16.12 Mark rating notifications read
+curl --location --request POST "http://localhost:9035/api/admin/ratings/notifications/mark-read" --header "Authorization: Bearer {{adminToken}}"
+
+================================================================
+17. ADMIN ROLE ACCESS  [ADMIN]
+    Super Admin required for ROLE_ACCESS dashboard mutations.
+================================================================
+
+17.1 Catalog
+curl --location --request GET "http://localhost:9035/api/admin/access/catalog" --header "Authorization: Bearer {{adminToken}}"
+
+17.2 Employees
+curl --location --request GET "http://localhost:9035/api/admin/access/employees" --header "Authorization: Bearer {{adminToken}}"
+
+17.3 Assign employee role
+    roleCode: SUPER_ADMIN | ADMIN | TESTER | FINANCE | CUSTOMER_SUPPORT |
+              EVENT_TEAM | MARKETING | QC_LEGAL
+curl --location --request POST "http://localhost:9035/api/admin/access/employees" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"email\":\"employee@socialpairly.com\",\"roleCode\":\"CUSTOMER_SUPPORT\",\"notes\":\"Curl verification\"}"
+
+17.4 Update employee assignment  replace EMPLOYEE_ID from 17.2
+curl --location --request PUT "http://localhost:9035/api/admin/access/employees/EMPLOYEE_ID" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"roleCode\":\"CUSTOMER_SUPPORT\",\"active\":true,\"notes\":\"Curl verification\"}"
+
+17.5 Dashboard access matrix
+curl --location --request GET "http://localhost:9035/api/admin/access/dashboards" --header "Authorization: Bearer {{adminToken}}"
+
+17.6 Update dashboard access
+    dashboardKey: DASHBOARD | QUESTIONS | MODERATION | IDENTITY_DOCS | PLANS |
+                  EVENTS | FINANCE | ROLE_ACCESS | CUSTOMER_SUPPORT | RATINGS
+curl --location --request PUT "http://localhost:9035/api/admin/access/dashboards" --header "Authorization: Bearer {{adminToken}}" --header "Content-Type: application/json" --data-raw "{\"roleCode\":\"CUSTOMER_SUPPORT\",\"dashboardKey\":\"CUSTOMER_SUPPORT\",\"canAccess\":true}"
+
+================================================================
+REMOVED / CHANGED SINCE THE OLD FILE
+================================================================
+- Base URL is now http://localhost:9035 (ports.properties), not :9010
+- Hardcoded JWTs from 2026-09-03 are expired; login again
+- POST /api/users/verify-success no longer exists
+- DELETE /api/users/me now requires { "otp": "1234" }, not password
+- Phone replace requires POST /api/users/me/phone/send-otp first
+- OTPs are 4 digits
+- POST /api/onboarding/identity/background-consent is Phase 1 disabled (400)
+- GET /api/users/{id}/media no longer uses ?mode=
+
+NEW ENDPOINTS ADDED IN THIS FILE
+- GET  /api/auth/phone-country-codes
+- POST /api/users/me/phone/send-otp
+- PUT  /api/users/me/password
+- POST /api/users/me/password/send-otp
+- POST /api/users/me/password/verify-otp
+- POST /api/users/me/delete/send-otp
+- GET  /api/events/home-state
+- POST /api/events/{eventId}/book-slot
+- POST /api/events/notifications/{id}/seen
+- POST /api/events/notifications/{id}/dismiss
+- GET  /api/ratings/me
+- POST /api/ratings
+- POST /api/support/contact (JSON + multipart)
+- GET  /api/support/callback/slots
+- GET  /api/support/callback/active
+- POST /api/support/callback
+- POST /api/admin/users/{userId}/nudge-profile
+- GET  /api/admin/users/{userId}/profile
+- GET  /api/admin/identity-documents
+- DELETE /api/admin/identity-documents/{documentId}
+- DELETE /api/admin/events/{eventId}/participants/{userId}
+- POST /api/admin/events/{eventId}/participants/{userId}/remind
+- GET/PATCH /api/admin/customer-support/**
+- GET /api/admin/callback-alerts/**
+- GET/POST /api/admin/ratings/**
+- GET/POST/PUT /api/admin/access/**
+
+POSTMAN QUICK START
+See "HOW TO SETUP ALL THIS IN POSTMAN" at the top of this file.
+1) Start Workflow-manager on 9035.
+2) Import 0.2 Admin login, copy token into adminToken.
+3) Import 0.3 Register with a unique email/phone, then 0.1 Login, copy token into userToken.
+4) Import any other command and Send.
