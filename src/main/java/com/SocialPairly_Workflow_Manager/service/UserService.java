@@ -61,6 +61,9 @@ public class UserService {
     @Value("${app.sms.default-country-code:+91}")
     private String defaultCountryCode;
 
+    @Value("${app.sms.allow-shared-phone-numbers:false}")
+    private boolean allowSharedPhoneNumbers;
+
     public UserService(UserRepository userRepository,
                        UserProfileRepository profileRepository,
                        UserAnswerRepository answerRepository,
@@ -279,7 +282,7 @@ public class UserService {
             );
         }
 
-        if (phoneNumberExistsForOtherUser(rawPhone, currentUser.getId())) {
+        if (!allowSharedPhoneNumbers && phoneNumberExistsForOtherUser(rawPhone, currentUser.getId())) {
             throw new BadRequestException("This phone number is already registered to another account");
         }
 
@@ -337,7 +340,7 @@ public class UserService {
     /** Resolve a phone login / forgot-password identifier to a user (storage + legacy E.164). */
     public java.util.Optional<User> findOptionalByPhoneIdentifier(String identifier) {
         for (String key : PhoneNumberNormalizer.lookupKeys(identifier, defaultCountryCode)) {
-            java.util.Optional<User> found = userRepository.findByPhoneNumber(key);
+            java.util.Optional<User> found = userRepository.findFirstByPhoneNumberOrderByIdAsc(key);
             if (found.isPresent()) {
                 return found;
             }
