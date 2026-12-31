@@ -58,6 +58,9 @@ public class AuthService {
     @Value("${app.sms.default-country-code:+91}")
     private String defaultCountryCode;
 
+    @Value("${app.sms.allow-shared-phone-numbers:false}")
+    private boolean allowSharedPhoneNumbers;
+
     public AuthService(UserRepository userRepository,
                        UserProfileRepository userProfileRepository,
                        RefCountryRepository refCountryRepository,
@@ -147,7 +150,7 @@ public class AuthService {
             throw new BadRequestException("Invalid phone number: " + ex.getMessage());
         }
 
-        if (phoneNumberExists(request.phoneNumber())) {
+        if (!allowSharedPhoneNumbers && phoneNumberExists(request.phoneNumber())) {
             throw new BadRequestException("This phone number is already registered to another account.");
         }
 
@@ -227,7 +230,7 @@ public class AuthService {
      */
     public Map<String, String> sendPhoneVerification(User currentUser) {
         String phoneE164 = requireAccountPhoneE164(currentUser);
-        if (phoneNumberExistsForOtherUser(currentUser.getPhoneNumber(), currentUser.getId())) {
+        if (!allowSharedPhoneNumbers && phoneNumberExistsForOtherUser(currentUser.getPhoneNumber(), currentUser.getId())) {
             throw new BadRequestException("This phone number is already registered to another account");
         }
         phoneVerificationService.sendCode(phoneE164);
@@ -245,7 +248,7 @@ public class AuthService {
         String phoneE164 = requireAccountPhoneE164(currentUser);
         String phoneStorage = PhoneNumberNormalizer.toStorageFormat(phoneE164, defaultCountryCode);
 
-        if (phoneNumberExistsForOtherUser(phoneStorage, currentUser.getId())) {
+        if (!allowSharedPhoneNumbers && phoneNumberExistsForOtherUser(phoneStorage, currentUser.getId())) {
             throw new BadRequestException("This phone number is already registered to another account");
         }
 

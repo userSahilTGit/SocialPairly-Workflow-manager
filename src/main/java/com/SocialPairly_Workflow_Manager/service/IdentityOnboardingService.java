@@ -102,6 +102,9 @@ public class IdentityOnboardingService {
     private final ObjectMapper objectMapper;
     private final String defaultCountryCode;
 
+    @Value("${app.sms.allow-shared-phone-numbers:false}")
+    private boolean allowSharedPhoneNumbers;
+
     public IdentityOnboardingService(
             UserRepository userRepository,
             UserProfileRepository profileRepository,
@@ -1714,6 +1717,9 @@ public class IdentityOnboardingService {
             if (PhoneNumberNormalizer.isEstablished(user.getPhoneNumber())) {
                 throw new BadRequestException(PRIMARY_PHONE_LOCKED_MESSAGE);
             }
+            if (!allowSharedPhoneNumbers && phoneNumberExistsForOtherUser(primaryPhone, user.getId())) {
+                throw new BadRequestException("This phone number is already registered to another account");
+            }
             user.setPhoneNumber(primaryPhone);
             user.setPhoneVerified(false);
         }
@@ -1743,6 +1749,11 @@ public class IdentityOnboardingService {
         if (visibility != null) {
             profile.setGenderShownToMatches(visibility);
         }
+    }
+
+    private boolean phoneNumberExistsForOtherUser(String raw, Long userId) {
+        return PhoneNumberNormalizer.lookupKeys(raw, defaultCountryCode).stream()
+                .anyMatch(key -> userRepository.existsByPhoneNumberAndIdNot(key, userId));
     }
 
     private String optionalPhone(String raw) {

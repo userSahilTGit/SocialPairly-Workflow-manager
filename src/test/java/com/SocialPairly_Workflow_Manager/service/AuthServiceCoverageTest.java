@@ -446,6 +446,20 @@ class AuthServiceCoverageTest {
     }
 
     @Test
+    void sendPhoneVerificationShouldAllowSharedNumberWhenFlagEnabled() {
+        User user = new User();
+        user.setId(3L);
+        user.setPhoneNumber("+1-2025550199");
+        org.springframework.test.util.ReflectionTestUtils.setField(authService, "allowSharedPhoneNumbers", true);
+
+        Map<String, String> result = authService.sendPhoneVerification(user);
+
+        assertEquals("Verification code sent", result.get("message"));
+        verify(userRepository, never()).existsByPhoneNumberAndIdNot(anyString(), eq(3L));
+        verify(phoneVerificationService).sendCode("+12025550199");
+    }
+
+    @Test
     void checkPhoneVerificationShouldVerifyAndSetStep4WhenEmailVerified() {
         User user = new User();
         user.setId(3L);
@@ -506,6 +520,26 @@ class AuthServiceCoverageTest {
         assertThrows(BadRequestException.class, () -> authService.checkPhoneVerification(user, "123456"));
         verify(phoneVerificationService, never()).checkCode(anyString(), anyString());
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void checkPhoneVerificationShouldAllowSharedNumberWhenFlagEnabled() {
+        User user = new User();
+        user.setId(3L);
+        user.setEmailVerified(true);
+        user.setPhoneNumber("+1-2025550199");
+        UserProfile profile = new UserProfile();
+        profile.setUser(user);
+        user.setProfile(profile);
+        org.springframework.test.util.ReflectionTestUtils.setField(authService, "allowSharedPhoneNumbers", true);
+        when(userRepository.save(user)).thenReturn(user);
+        when(userProfileRepository.save(profile)).thenReturn(profile);
+
+        authService.checkPhoneVerification(user, "123456");
+
+        assertTrue(user.isPhoneVerified());
+        verify(userRepository, never()).existsByPhoneNumberAndIdNot(anyString(), eq(3L));
+        verify(phoneVerificationService).checkCode("+12025550199", "123456");
     }
 
     @Test

@@ -94,7 +94,7 @@ class UserServiceAdditionalTests {
     @Test
     void findByIdentifierShouldThrowWhenMissing() {
         when(userRepository.findByEmail("missing@example.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findFirstByPhoneNumberOrderByIdAsc(anyString())).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> userService.findByIdentifier("missing@example.com"));
     }
@@ -102,7 +102,7 @@ class UserServiceAdditionalTests {
     @Test
     void findOptionalByIdentifierShouldReturnEmptyWhenMissing() {
         when(userRepository.findByEmail("missing@example.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findFirstByPhoneNumberOrderByIdAsc(anyString())).thenReturn(Optional.empty());
 
         assertTrue(userService.findOptionalByIdentifier("missing@example.com").isEmpty());
     }
@@ -123,7 +123,7 @@ class UserServiceAdditionalTests {
         user.setId(6L);
         user.setPhoneNumber("+91-9876543210");
         when(userRepository.findByEmail(anyString())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumber(anyString())).thenAnswer(invocation -> {
+        when(userRepository.findFirstByPhoneNumberOrderByIdAsc(anyString())).thenAnswer(invocation -> {
             String key = invocation.getArgument(0);
             if ("+91-9876543210".equals(key) || "+919876543210".equals(key)) {
                 return Optional.of(user);
@@ -136,7 +136,7 @@ class UserServiceAdditionalTests {
 
     @Test
     void findOptionalByPhoneIdentifierShouldReturnEmptyWhenNoMatch() {
-        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findFirstByPhoneNumberOrderByIdAsc(anyString())).thenReturn(Optional.empty());
 
         assertTrue(userService.findOptionalByPhoneIdentifier("9876543210").isEmpty());
     }
@@ -293,6 +293,20 @@ class UserServiceAdditionalTests {
 
         assertThrows(BadRequestException.class, () -> userService.updatePhone(user, "9876543210", null));
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void updatePhoneShouldAllowSharedNumberWhenFlagEnabled() {
+        User user = new User();
+        user.setId(7L);
+        ReflectionTestUtils.setField(userService, "allowSharedPhoneNumbers", true);
+        when(userRepository.save(user)).thenReturn(user);
+
+        userService.updatePhone(user, "9876543210", null);
+
+        assertEquals("+91-9876543210", user.getPhoneNumber());
+        verify(userRepository, never()).existsByPhoneNumberAndIdNot(anyString(), eq(7L));
+        verify(userRepository).save(user);
     }
 
     @Test
